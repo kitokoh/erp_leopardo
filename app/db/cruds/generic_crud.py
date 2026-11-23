@@ -1,4 +1,5 @@
 import sqlite3
+import functools
 from typing import Union, List, Dict, Any
 import uuid # Required by some CRUD functions, even if not directly in generic
 import hashlib # Required by some CRUD functions, even if not directly in generic
@@ -25,10 +26,22 @@ from sqlalchemy.exc import SQLAlchemyError # For SQLAlchemy specific errors
 def _is_sqlalchemy_obj(conn_obj):
     return hasattr(conn_obj, 'execute') and not hasattr(conn_obj, 'cursor')
 
-from app.db.session_manager import session_manager
+from app.db.connection import get_raw_sqlite_connection
 
 # Helper to manage connection lifecycle for CRUD functions
 def _manage_conn(func):
+    """
+    Provides a DB-API connection to the CRUD function.
+
+    Every module-level CRUD function in app/db/cruds/** is written against the
+    sqlite3 DB-API (``conn.cursor()``, ``?`` placeholders, ``dict(row)``).
+    This decorator used to hand them a SQLAlchemy ``Session``, which raised
+    ``AttributeError: 'Session' object has no attribute 'cursor'`` on every
+    call. It now supplies a raw sqlite3 connection (row_factory=Row, foreign
+    keys ON) and commits/closes it, unless the caller passed ``conn=`` to group
+    several operations in one transaction.
+    """
+    @functools.wraps(func)
     def wrapper(*args, **kwargs):
         conn_passed = kwargs.get('conn')
         conn_is_external = conn_passed is not None
@@ -36,21 +49,23 @@ def _manage_conn(func):
         if conn_is_external:
             conn_to_use = conn_passed
         else:
-            conn_to_use = session_manager.get_session()
+            conn_to_use = get_raw_sqlite_connection()
 
         try:
             kwargs_for_func = {**kwargs, 'conn': conn_to_use}
             result = func(*args, **kwargs_for_func)
             if not conn_is_external:
-                if hasattr(conn_to_use, 'commit'): # SQLAlchemy Session
-                    conn_to_use.commit()
+                conn_to_use.commit()
             return result
-        except Exception as e:
-            if not conn_is_external and conn_to_use and hasattr(conn_to_use, 'rollback'):
-                conn_to_use.rollback()
+        except Exception:
+            if not conn_is_external and conn_to_use is not None:
+                try:
+                    conn_to_use.rollback()
+                except Exception:
+                    pass
             raise
         finally:
-            if not conn_is_external and conn_to_use and hasattr(conn_to_use, 'close'):
+            if not conn_is_external and conn_to_use is not None:
                 conn_to_use.close()
     return wrapper
 

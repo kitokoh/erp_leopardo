@@ -38,7 +38,7 @@ def add_kpi(kpi_data: dict, conn: sqlite3.Connection = None) -> int | None:
     if they are different from project-specific KPIs.
     """
     logging.warning(f"STUB: add_kpi called with data {kpi_data}. This is a generic KPI addition.")
-    # Example: INSERT INTO KPIs (name, description, value_type) VALUES (?, ?, ?)
+    # Example: INSERT INTO kp_is (name, description, value_type) VALUES (?, ?, ?)
     # For now, returning a dummy ID or None
     return None # Placeholder
 

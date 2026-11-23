@@ -1,23 +1,34 @@
 import sqlite3
 import functools
 import logging
-from app.db.connection import get_db_connection
+from app.db.connection import get_raw_sqlite_connection
 
 logger = logging.getLogger(__name__)
 
 def _manage_conn(func):
+    """
+    Decorator for the cursor-based CRUD modules.
+
+    Those modules are written against the DB-API (``conn.cursor()``,
+    ``?`` placeholders, ``dict(row)``), so they need a raw ``sqlite3.Connection``
+    — NOT a SQLAlchemy ``Session``. Passing a Session here used to raise
+    ``AttributeError: 'Session' object has no attribute 'cursor'`` and broke
+    every cursor-based CRUD (tasks, products, clients, ...).
+
+    If the caller supplies ``conn=`` it is used as-is (allowing a caller to
+    group several CRUD calls in one transaction); otherwise a connection is
+    opened, committed and closed here.
+    """
     @functools.wraps(func)
     def wrapper(*args, **kwargs):
         conn = kwargs.get('conn')
-        if conn:
-            # If a connection is already provided, use it without managing it.
-            # This allows for transactions across multiple CRUD calls.
+        if conn is not None:
+            # Caller-managed connection: do not commit/close it here.
             return func(*args, **kwargs)
 
-        # If no connection is provided, create and manage one.
         conn = None
         try:
-            conn = get_db_connection()
+            conn = get_raw_sqlite_connection()
             kwargs['conn'] = conn
             result = func(*args, **kwargs)
             conn.commit()
@@ -26,11 +37,9 @@ def _manage_conn(func):
             logger.error(f"Database error in function '{func.__name__}': {e}", exc_info=True)
             if conn:
                 conn.rollback()
-            # Depending on desired behavior, you might want to return None, False, or re-raise.
-            # Returning None is a common pattern for "failure".
             return None
         finally:
-            if conn and not kwargs.get('conn'): # Only close if this wrapper created it
+            if conn is not None:
                 conn.close()
     return wrapper
 

@@ -11,7 +11,7 @@ def add_project_log(project_id: str, user_id: str, action: str, details: str = N
     # Example INSERT:
     # from datetime import datetime
     # now = datetime.utcnow().isoformat() + "Z"
-    # sql = "INSERT INTO ProjectLogs (project_id, user_id, action, details, log_timestamp) VALUES (?, ?, ?, ?, ?)"
+    # sql = "INSERT INTO project_logs (project_id, user_id, action, details, log_timestamp) VALUES (?, ?, ?, ?, ?)"
     # try:
     #     cursor = conn.cursor()
     #     cursor.execute(sql, (project_id, user_id, action, details, now))
@@ -26,7 +26,7 @@ def get_project_logs(project_id: str, conn: sqlite3.Connection = None) -> list[d
     """(Placeholder) Retrieves log entries for a specific project."""
     logger.warning("Placeholder function `get_project_logs` called. Not yet implemented.")
     # Example SELECT:
-    # sql = "SELECT * FROM ProjectLogs WHERE project_id = ? ORDER BY log_timestamp DESC"
+    # sql = "SELECT * FROM project_logs WHERE project_id = ? ORDER BY log_timestamp DESC"
     # try:
     #     cursor = conn.cursor()
     #     cursor.execute(sql, (project_id,))

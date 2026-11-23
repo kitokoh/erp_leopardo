@@ -39,7 +39,7 @@ def get_status_setting_by_name(name: str, type: str, conn = None) -> dict | None
             name = original_name_param
 
     try:
-        sql_query = text("SELECT * FROM StatusSettings WHERE status_name = :name AND status_type = :type")
+        sql_query = text("SELECT * FROM status_settings WHERE status_name = :name AND status_type = :type")
         # Check if the connection is a raw sqlite3 connection
         if hasattr(conn, 'execute') and not hasattr(conn, 'begin'):
             # It's a raw connection, so convert TextClause to string
@@ -62,7 +62,7 @@ def get_status_setting_by_id(id: int, conn = None) -> dict | None:
         conn = get_db_connection()
 
     try:
-        sql_query = text("SELECT * FROM StatusSettings WHERE status_id = :id")
+        sql_query = text("SELECT * FROM status_settings WHERE status_id = :id")
         # Check if the connection is a raw sqlite3 connection
         if hasattr(conn, 'execute') and not hasattr(conn, 'begin'):
             # It's a raw connection, so convert TextClause to string
@@ -84,7 +84,7 @@ def get_all_status_settings(type_filter: str = None, conn = None) -> list[dict]:
     """
     Retrieves all status settings, optionally filtered by type.
     """
-    sql_base = "SELECT * FROM StatusSettings"
+    sql_base = "SELECT * FROM status_settings"
     params = {}
     conditions = []
 
@@ -135,7 +135,7 @@ def add_status_setting(status_name: str, status_type: str, color_hex: str = None
     # The `conn` parameter is provided by the decorator.
 
     try:
-        sql_query = text("""INSERT INTO StatusSettings (status_name, status_type, color_hex, sort_order)
+        sql_query = text("""INSERT INTO status_settings (status_name, status_type, color_hex, sort_order)
                          VALUES (:status_name, :status_type, :color_hex, :sort_order)""")
         params = {
             "status_name": status_name, "status_type": status_type,
@@ -186,7 +186,7 @@ def update_status_setting(status_id: int, status_name: str, status_type: str, co
     Returns:
         True if successful, False otherwise.
     """
-    sql_base = "UPDATE StatusSettings SET status_name = :status_name, status_type = :status_type"
+    sql_base = "UPDATE status_settings SET status_name = :status_name, status_type = :status_type"
     params_dict = {"status_name": status_name, "status_type": status_type, "status_id": status_id}
 
     if color_hex is not None:
@@ -236,7 +236,7 @@ def is_status_in_use(status_id: int, conn = None) -> bool:
     Returns:
         True if the status_id is found in Clients, False otherwise.
     """
-    sql_query = text("SELECT 1 FROM Clients WHERE status_id = :status_id LIMIT 1")
+    sql_query = text("SELECT 1 FROM clients WHERE status_id = :status_id LIMIT 1")
     try:
         # Check if the connection is a raw sqlite3 connection
         if hasattr(conn, 'execute') and not hasattr(conn, 'begin'):
@@ -269,7 +269,7 @@ def delete_status_setting(status_id: int, conn = None) -> bool:
     Returns:
         True if successful (row was deleted), False otherwise.
     """
-    sql_query = text("DELETE FROM StatusSettings WHERE status_id = :status_id")
+    sql_query = text("DELETE FROM status_settings WHERE status_id = :status_id")
     try:
         # Check if the connection is a raw sqlite3 connection
         if hasattr(conn, 'execute') and not hasattr(conn, 'begin'):

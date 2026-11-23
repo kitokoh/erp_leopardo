@@ -8,8 +8,8 @@ def get_milestones_for_project(project_id: str, conn: sqlite3.Connection = None)
     # Basic join with StatusSettings to get status_name and color_hex
     sql = """
         SELECT m.*, ss.status_name, ss.color_hex
-        FROM Milestones m
-        LEFT JOIN StatusSettings ss ON m.status_id = ss.status_id
+        FROM milestones m
+        LEFT JOIN status_settings ss ON m.status_id = ss.status_id
         WHERE m.project_id = ?
         ORDER BY m.due_date ASC
     """
@@ -32,7 +32,7 @@ def add_milestone(data: dict, conn: sqlite3.Connection = None) -> int | None:
         # Consider raising ValueError or returning a specific error code/message
         return None
 
-    sql = """INSERT INTO Milestones (project_id, milestone_name, description, due_date, status_id, created_at, updated_at)
+    sql = """INSERT INTO milestones (project_id, milestone_name, description, due_date, status_id, created_at, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?)"""
     params = (
         data['project_id'],
@@ -54,8 +54,8 @@ def add_milestone(data: dict, conn: sqlite3.Connection = None) -> int | None:
 def get_milestone_by_id(milestone_id: int, conn: sqlite3.Connection = None) -> dict | None:
     sql = """
         SELECT m.*, ss.status_name, ss.color_hex
-        FROM Milestones m
-        LEFT JOIN StatusSettings ss ON m.status_id = ss.status_id
+        FROM milestones m
+        LEFT JOIN status_settings ss ON m.status_id = ss.status_id
         WHERE m.milestone_id = ?
     """
     cursor = conn.cursor()
@@ -78,7 +78,7 @@ def update_milestone(milestone_id: int, data: dict, conn: sqlite3.Connection = N
         # Consider raising ValueError or returning a specific error code/message
         return False
 
-    sql = """UPDATE Milestones SET
+    sql = """UPDATE milestones SET
              milestone_name = ?, description = ?, due_date = ?, status_id = ?, updated_at = ?
              WHERE milestone_id = ?"""
     params = (
@@ -99,7 +99,7 @@ def update_milestone(milestone_id: int, data: dict, conn: sqlite3.Connection = N
 @_manage_conn
 def delete_milestone(milestone_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
-    sql = "DELETE FROM Milestones WHERE milestone_id = ?"
+    sql = "DELETE FROM milestones WHERE milestone_id = ?"
     try:
         cursor.execute(sql, (milestone_id,))
         return cursor.rowcount > 0

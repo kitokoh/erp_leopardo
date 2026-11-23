@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------------------
+# Minimal dependency set to run the FastAPI server (app/api/main.py) locally.
+#
+# The full desktop application (PyQt5 GUI) needs the much larger Poetry
+# dependency set in pyproject.toml. This file is intentionally limited to what
+# the API needs so the server can be started headless, without Qt.
+#
+# Install:  pip install -r requirements-api.txt
+# ---------------------------------------------------------------------------
+
+# Web framework
+fastapi>=0.100.0
+uvicorn[standard]>=0.20.0
+python-multipart>=0.0.5
+email-validator>=2.0.0
+
+# Database
+SQLAlchemy>=1.4.0
+alembic>=1.7.0
+
+# Auth
+python-jose[cryptography]>=3.3.0
+passlib[bcrypt]>=1.7.4
+bcrypt<4.0
+
+# Config / utils used at import time by the API routers
+python-dateutil>=2.9.0
+pytz
+requests>=2.20.0
+httpx>=0.23.0
+aiofiles
+icalendar>=5.0.0
+cachetools>=5.3.0
+schedule>=1.2.2
+watchdog>=6.0.0
+holidays>=0.23
+six
+tzdata
+werkzeug>=2.0.0
+flask>=2.0.0
+
+# Document / media helpers imported by the API layer
+python-docx>=0.8.0
+openpyxl>=3.0.0
+lxml>=4.5.0
+PyPDF2==3.0.1
+reportlab>=3.6.12
+pandas>=2.2.0
+numpy>=1.26.0
+opencv-python-headless>=4.8.0
+weasyprint>=50.0
+pytesseract>=0.3.10
+pyvirtualdisplay>=3.0
+
+# Tests
+pytest>=7.0.0

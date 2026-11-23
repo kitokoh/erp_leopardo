@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 def add_team_member(data: dict, conn: sqlite3.Connection = None) -> int | None:
     cursor=conn.cursor()
     now=datetime.utcnow().isoformat()+"Z"
-    sql="""INSERT INTO TeamMembers
+    sql="""INSERT INTO team_members
              (user_id, full_name, email, role_or_title, department, phone_number,
               profile_picture_url, is_active, notes, hire_date, performance, skills,
               created_at, updated_at)
@@ -37,7 +37,7 @@ def add_team_member(data: dict, conn: sqlite3.Connection = None) -> int | None:
 def get_team_member_by_id(id: int, conn: sqlite3.Connection = None) -> dict | None:
     cursor=conn.cursor()
     try:
-        cursor.execute("SELECT * FROM TeamMembers WHERE team_member_id = ?",(id,))
+        cursor.execute("SELECT * FROM team_members WHERE team_member_id = ?",(id,))
         row=cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -47,7 +47,7 @@ def get_team_member_by_id(id: int, conn: sqlite3.Connection = None) -> dict | No
 @_manage_conn
 def get_all_team_members(filters: dict = None, conn: sqlite3.Connection = None) -> list[dict]:
     cursor=conn.cursor()
-    sql="SELECT * FROM TeamMembers"
+    sql="SELECT * FROM team_members"
     q_params=[]
     if filters:
         clauses=[]
@@ -90,7 +90,7 @@ def update_team_member(id: int, data: dict, conn: sqlite3.Connection = None) -> 
     params=list(to_set.values())
     params.append(id)
 
-    sql=f"UPDATE TeamMembers SET {', '.join(set_c)} WHERE team_member_id = ?"
+    sql=f"UPDATE team_members SET {', '.join(set_c)} WHERE team_member_id = ?"
     try:
         cursor.execute(sql,params)
         return cursor.rowcount > 0
@@ -102,7 +102,7 @@ def update_team_member(id: int, data: dict, conn: sqlite3.Connection = None) -> 
 def delete_team_member(id: int, conn: sqlite3.Connection = None) -> bool:
     cursor=conn.cursor()
     try:
-        cursor.execute("DELETE FROM TeamMembers WHERE team_member_id = ?",(id,))
+        cursor.execute("DELETE FROM team_members WHERE team_member_id = ?",(id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting team member ID {id}: {e}")

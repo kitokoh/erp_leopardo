@@ -11,7 +11,7 @@ def add_project_file(project_id: str, file_name: str, file_path: str, uploaded_b
     # Example INSERT:
     # from datetime import datetime
     # now = datetime.utcnow().isoformat() + "Z"
-    # sql = "INSERT INTO ProjectFiles (project_id, file_name, file_path, uploaded_by_user_id, upload_timestamp) VALUES (?, ?, ?, ?, ?)"
+    # sql = "INSERT INTO project_files (project_id, file_name, file_path, uploaded_by_user_id, upload_timestamp) VALUES (?, ?, ?, ?, ?)"
     # try:
     #     cursor = conn.cursor()
     #     cursor.execute(sql, (project_id, file_name, file_path, uploaded_by_user_id, now))
@@ -26,7 +26,7 @@ def get_project_files(project_id: str, conn: sqlite3.Connection = None) -> list[
     """(Placeholder) Retrieves file records for a specific project."""
     logger.warning("Placeholder function `get_project_files` called. Not yet implemented.")
     # Example SELECT:
-    # sql = "SELECT * FROM ProjectFiles WHERE project_id = ? ORDER BY upload_timestamp DESC"
+    # sql = "SELECT * FROM project_files WHERE project_id = ? ORDER BY upload_timestamp DESC"
     # try:
     #     cursor = conn.cursor()
     #     cursor.execute(sql, (project_id,))
@@ -44,7 +44,7 @@ def delete_project_file(file_id: int, conn: sqlite3.Connection = None) -> bool:
     # try:
     #     cursor = conn.cursor()
     #     # Optionally, fetch file_path here to delete from disk before DB record
-    #     cursor.execute("DELETE FROM ProjectFiles WHERE file_id = ?", (file_id,))
+    #     cursor.execute("DELETE FROM project_files WHERE file_id = ?", (file_id,))
     #     return cursor.rowcount > 0
     # except sqlite3.Error as e:
     #     logger.error(f"Error deleting project file: {e}")

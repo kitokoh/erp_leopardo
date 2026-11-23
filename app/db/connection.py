@@ -56,6 +56,16 @@ def get_raw_sqlite_connection(db_path_override=None) -> sqlite3.Connection:
     path_to_connect = db_path_override
 
     if not path_to_connect:
+        # Fall back to the central application config when set_db_config() was
+        # never called (e.g. the FastAPI server, CLI scripts, tests). Without
+        # this fallback every cursor-based CRUD raised ValueError at runtime.
+        if _db_config is None:
+            try:
+                from app.core.config import CONFIG as _app_config
+                _db_config = _app_config
+            except Exception:  # pragma: no cover - config import failure
+                _db_config = None
+
         if _db_config is None or _db_config.get('database_type') != 'sqlite':
             logging.critical(
                 "CRITICAL: get_raw_sqlite_connection requires a db_path_override or a valid SQLite configuration via set_db_config()."
@@ -118,6 +128,17 @@ def initialize_engine_and_session(app_config_param):
 
         absolute_db_path = os.path.abspath(database_path_for_engine)
         engine_url = f"sqlite:///{absolute_db_path}"
+
+        # Record the path actually used so that get_raw_sqlite_connection()
+        # (used by the cursor-based CRUD modules) targets the SAME database as
+        # the SQLAlchemy engine. Without this, a caller that initialised the
+        # engine with an explicit path (tests, API bootstrap, custom
+        # DATABASE_PATH) still had raw CRUDs hitting the default CONFIG path.
+        global _db_config
+        _db_config = {
+            "database_type": "sqlite",
+            "database_path": absolute_db_path,
+        }
 
         logging.info(f"db.connection: SQLAlchemy engine connecting to URL: {engine_url}")
         try:

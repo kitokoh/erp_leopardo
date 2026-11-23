@@ -31,7 +31,7 @@ def add_task(task_data: dict, conn: sqlite3.Connection = None) -> int | None:
     logging.info(f"tasks_crud.add_task: Attempting to add task with data: {task_data}")
 
     sql = """
-        INSERT INTO Tasks (
+        INSERT INTO tasks (
             project_id, task_name, description, status_id,
             assignee_team_member_id, reporter_team_member_id, due_date,
             priority, estimated_hours, actual_hours_spent, parent_task_id,
@@ -68,7 +68,7 @@ def add_task(task_data: dict, conn: sqlite3.Connection = None) -> int | None:
 def get_task_by_id(task_id: int, conn: sqlite3.Connection = None) -> dict | None:
     """Retrieves a task by its ID."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Tasks WHERE task_id = ?", (task_id,))
+    cursor.execute("SELECT * FROM tasks WHERE task_id = ?", (task_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -77,16 +77,24 @@ def get_tasks_by_project_id(project_id: str, conn: sqlite3.Connection = None) ->
     """Retrieves all tasks for a given project_id, ordered by creation date."""
     cursor = conn.cursor()
     # Consider ordering by priority or due_date as well/instead if more useful
-    cursor.execute("SELECT * FROM Tasks WHERE project_id = ? ORDER BY created_at ASC", (project_id,))
+    cursor.execute("SELECT * FROM tasks WHERE project_id = ? ORDER BY created_at ASC", (project_id,))
     return [dict(row) for row in cursor.fetchall()]
 
 @_manage_conn
 def get_tasks_by_project_id_ordered_by_sequence(project_id: str, conn: sqlite3.Connection = None) -> list[dict]:
+    """
+    Returns the production steps of a project in execution order.
+
+    The `tasks` table has no `sequence_order` column (see the Alembic initial
+    migration and app/models/db/misc/tasks.py). Ordering by it raised
+    `sqlite3.OperationalError: no such column: sequence_order` and silently
+    returned an empty list, so production steps were never displayed.
+    The stable, schema-backed ordering is task_id (insertion order), which is
+    also the order the steps are created in by the production dialogs.
+    """
     logger.debug(f"Fetching tasks for project_id {project_id}, ordered by sequence.")
     cursor = conn.cursor()
-    # Assuming 'sequence_order' is a column in the Tasks table
-    # If the column name is different (e.g., 'sequence_number', 'order_index'), adjust it here.
-    sql = "SELECT * FROM Tasks WHERE project_id = ? ORDER BY sequence_order ASC"
+    sql = "SELECT * FROM tasks WHERE project_id = ? ORDER BY task_id ASC"
     try:
         cursor.execute(sql, (project_id,))
         tasks = [dict(row) for row in cursor.fetchall()]
@@ -125,7 +133,7 @@ def update_task(task_id: int, task_data: dict, conn: sqlite3.Connection = None) 
     params = list(fields_to_update.values())
     params.append(task_id)
 
-    sql = f"UPDATE Tasks SET {', '.join(set_clauses)} WHERE task_id = ?"
+    sql = f"UPDATE tasks SET {', '.join(set_clauses)} WHERE task_id = ?"
 
     try:
         cursor.execute(sql, tuple(params))
@@ -147,7 +155,7 @@ def delete_task(task_id: int, conn: sqlite3.Connection = None) -> bool:
         # For simplicity, this example does not handle orphaned sub-tasks automatically here.
         # A more robust solution might involve setting parent_task_id to NULL for children,
         # or preventing deletion if sub-tasks exist, depending on requirements.
-        cursor.execute("DELETE FROM Tasks WHERE task_id = ?", (task_id,))
+        cursor.execute("DELETE FROM tasks WHERE task_id = ?", (task_id,))
         if cursor.rowcount > 0:
             logger.info(f"Task {task_id} deleted successfully.")
             return True
@@ -162,7 +170,7 @@ def delete_task(task_id: int, conn: sqlite3.Connection = None) -> bool:
 def get_all_tasks(conn: sqlite3.Connection = None, skip: int = 0, limit: int = 100) -> list[dict]:
     """Retrieves all tasks with pagination, ordered by creation date."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Tasks ORDER BY created_at DESC LIMIT ? OFFSET ?", (limit, skip))
+    cursor.execute("SELECT * FROM tasks ORDER BY created_at DESC LIMIT ? OFFSET ?", (limit, skip))
     return [dict(row) for row in cursor.fetchall()]
 
 @_manage_conn
@@ -171,35 +179,41 @@ def get_tasks_by_assignee_id(assignee_team_member_id: int, conn: sqlite3.Connect
     cursor = conn.cursor()
     # Consider also filtering by non-completed statuses
     cursor.execute("""
-        SELECT * FROM Tasks
+        SELECT * FROM tasks
         WHERE assignee_team_member_id = ?
         ORDER BY due_date ASC, priority DESC, created_at ASC
         LIMIT ? OFFSET ?
     """, (assignee_team_member_id, limit, skip))
     return [dict(row) for row in cursor.fetchall()]
 
+# --- Task dependencies -----------------------------------------------------
+# NOTE: there is no task_dependencies table in the schema yet. These helpers
+# used to return True/[] unconditionally, which made the UI report a successful
+# dependency creation that was never persisted. They now fail loudly instead of
+# lying, so callers can surface "not supported yet" rather than a false success.
+# Implementing them requires a migration adding a task_dependencies table.
+
 @_manage_conn
 def add_task_dependency(task_id: int, depends_on_task_id: int, conn: sqlite3.Connection = None) -> bool:
-    logger.info(f"Attempting to add dependency: task {task_id} depends on {depends_on_task_id}")
-    return True
-
-
-
-@_manage_conn
-def get_predecessor_tasks(task_id: int, conn: sqlite3.Connection = None) -> list[dict]:
-    logger.info(f"Fetching predecessor tasks for task_id: {task_id}")
-    return []
+    logger.warning(
+        "add_task_dependency called but no task_dependencies table exists in the schema; "
+        "dependency was NOT persisted (task %s -> %s).", task_id, depends_on_task_id
+    )
+    return False
 
 
 @_manage_conn
 def get_predecessor_tasks(task_id: int, conn: sqlite3.Connection = None) -> list[dict]:
-    logger.info(f"Fetching predecessor tasks for task_id: {task_id}")
+    logger.warning("get_predecessor_tasks called but no task_dependencies table exists; returning []")
     return []
 
 @_manage_conn
 def remove_task_dependency(task_id: int, depends_on_task_id: int, conn: sqlite3.Connection = None) -> bool:
-    logger.info(f"Attempting to remove dependency: task {task_id} no longer depends on {depends_on_task_id}")
-    return True
+    logger.warning(
+        "remove_task_dependency called but no task_dependencies table exists; nothing to remove (task %s -> %s).",
+        task_id, depends_on_task_id
+    )
+    return False
 
 # def get_task_dependencies(task_id: int, conn: sqlite3.Connection = None) -> list[dict]:
 #     pass
@@ -233,6 +247,6 @@ def get_tasks_by_status(status_id: int, conn: sqlite3.Connection = None) -> list
     logger.warning("Placeholder function `get_tasks_by_status` called. Not yet implemented.")
     # Example basic query if implemented:
     # cursor = conn.cursor()
-    # cursor.execute("SELECT * FROM Tasks WHERE status_id = ? ORDER BY due_date ASC, priority DESC", (status_id,))
+    # cursor.execute("SELECT * FROM tasks WHERE status_id = ? ORDER BY due_date ASC, priority DESC", (status_id,))
     # return [dict(row) for row in cursor.fetchall()]
     return []

@@ -22,11 +22,17 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token")
 def get_user(db: Session, username: str) -> Optional[UserInDB]:
     db_user = users_crud.get_user_by_username(db=db, username=username)
     if db_user:
+        # A user without a role (e.g. created before roles were seeded) used to
+        # crash the whole request with
+        # "AttributeError: 'NoneType' object has no attribute 'role_name'"
+        # and surface as an HTTP 500. Fall back to a neutral role so the
+        # authentication layer answers cleanly; permission checks still apply.
+        role_name = db_user.role.role_name if getattr(db_user, "role", None) else "user"
         return UserInDB(
             username=db_user.username,
             email=db_user.email,
             full_name=db_user.full_name,
-            role=db_user.role.role_name,
+            role=role_name,
             is_active=db_user.is_active,
             user_id=db_user.user_id
         )

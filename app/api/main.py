@@ -1,4 +1,7 @@
 from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import logging
+import os
 from . import templates
 from . import documents
 from . import auth as auth_router_module
@@ -14,12 +17,34 @@ from . import recruitment as recruitment_router_module # Import for the recruitm
 from . import company_expenses_api # Import for the company expenses router
 from . import company_factures_api # Import for the company factures router
 from app.calendar_module import api as calendar_api_router # Import for the calendar router
+from . import production as production_router_module # Production management (orders + steps)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Initialises the database before the API starts serving requests.
+
+    Previously the API never initialised the SQLAlchemy engine/session factory:
+    every endpoint that used `Depends(get_db)` failed with
+    "Database session factory is not initialized" (HTTP 500). The desktop GUI
+    did this in app.core.initializer, but that module imports PyQt5 and cannot
+    be used headless, so the API does the minimal, GUI-free part here.
+    """
+    from app.core.config import CONFIG
+    from app.db.session_manager import session_manager
+
+    db_path = os.getenv("DATABASE_PATH") or CONFIG["database_path"]
+    session_manager.initialize_engine_and_session(db_path)
+    logging.getLogger(__name__).info("API database initialised at %s", db_path)
+    yield
 
 
 app = FastAPI(
     title="ClientDocManager API",
     description="API for managing clients, documents, and related functionalities.",
     version="0.1.0",
+    lifespan=lifespan,
 )
 
 @app.get("/")
@@ -46,6 +71,7 @@ app.include_router(recruitment_router_module.router) # Register the recruitment 
 app.include_router(company_expenses_api.router) # Register the company expenses router
 app.include_router(company_factures_api.router) # Register the company factures router
 app.include_router(calendar_api_router.router) # Register the calendar router
+app.include_router(production_router_module.router) # Register the production management router
 
 # Import and include the accounting router
 try:
