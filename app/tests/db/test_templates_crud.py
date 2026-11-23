@@ -55,7 +55,7 @@ class TestGetAllTemplates(unittest.TestCase):
         result = get_all_templates(conn=self.mock_conn)
 
         self.mock_cursor.execute.assert_called_once_with(
-            "SELECT * FROM Templates ORDER BY client_id, category_id, template_name, language_code",
+            "SELECT * FROM templates ORDER BY client_id, category_id, template_name, language_code",
             tuple()
         )
         self.assertEqual(len(result), 2)
@@ -79,7 +79,7 @@ class TestGetAllTemplates(unittest.TestCase):
 
         result = get_all_templates(category_id_filter=category_to_filter, conn=self.mock_conn)
 
-        expected_sql = "SELECT * FROM Templates WHERE category_id = ? ORDER BY client_id, category_id, template_name, language_code"
+        expected_sql = "SELECT * FROM templates WHERE category_id = ? ORDER BY client_id, category_id, template_name, language_code"
         self.mock_cursor.execute.assert_called_once_with(expected_sql, (category_to_filter,))
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['category_id'], category_to_filter)
@@ -102,7 +102,7 @@ class TestGetAllTemplates(unittest.TestCase):
 
         result = get_all_templates(template_type_filter_list=types_to_filter, conn=self.mock_conn)
 
-        expected_sql = "SELECT * FROM Templates WHERE template_type IN (?,?) ORDER BY client_id, category_id, template_name, language_code"
+        expected_sql = "SELECT * FROM templates WHERE template_type IN (?,?) ORDER BY client_id, category_id, template_name, language_code"
         self.mock_cursor.execute.assert_called_once_with(expected_sql, tuple(types_to_filter))
         self.assertEqual(len(result), 2)
         self.assertTrue(all(t['template_type'] in types_to_filter for t in result))
@@ -124,7 +124,7 @@ class TestGetAllTemplates(unittest.TestCase):
 
         result = get_all_templates(template_type_filter=type_to_filter, conn=self.mock_conn)
 
-        expected_sql = "SELECT * FROM Templates WHERE template_type = ? ORDER BY client_id, category_id, template_name, language_code"
+        expected_sql = "SELECT * FROM templates WHERE template_type = ? ORDER BY client_id, category_id, template_name, language_code"
         self.mock_cursor.execute.assert_called_once_with(expected_sql, (type_to_filter,))
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['template_type'], type_to_filter)
@@ -147,7 +147,7 @@ class TestGetAllTemplates(unittest.TestCase):
 
         result = get_all_templates(template_type_filter_list=list_types, template_type_filter=single_type, conn=self.mock_conn)
 
-        expected_sql = "SELECT * FROM Templates WHERE template_type IN (?) ORDER BY client_id, category_id, template_name, language_code"
+        expected_sql = "SELECT * FROM templates WHERE template_type IN (?) ORDER BY client_id, category_id, template_name, language_code"
         self.mock_cursor.execute.assert_called_once_with(expected_sql, tuple(list_types))
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['template_type'], 'typeA')
@@ -178,7 +178,7 @@ class TestGetAllTemplates(unittest.TestCase):
             conn=self.mock_conn
         )
 
-        expected_sql = "SELECT * FROM Templates WHERE template_type IN (?,?) AND language_code = ? AND category_id = ? ORDER BY client_id, category_id, template_name, language_code"
+        expected_sql = "SELECT * FROM templates WHERE template_type IN (?,?) AND language_code = ? AND category_id = ? ORDER BY client_id, category_id, template_name, language_code"
         # Order of params matters for the tuple
         expected_params = tuple(types_to_filter + [lang_to_filter, category_to_filter])
         self.mock_cursor.execute.assert_called_once_with(expected_sql, expected_params)
@@ -195,14 +195,14 @@ class TestGetAllTemplates(unittest.TestCase):
         self.mock_cursor.fetchall.return_value = []
         get_all_templates(template_type_filter_list=[], conn=self.mock_conn)
         self.mock_cursor.execute.assert_called_once_with(
-            "SELECT * FROM Templates ORDER BY client_id, category_id, template_name, language_code", tuple())
+            "SELECT * FROM templates ORDER BY client_id, category_id, template_name, language_code", tuple())
 
         # Scenario 2: Empty list, but single type filter is present
         self.mock_cursor.reset_mock()
         self.mock_cursor.fetchall.return_value = []
         type_to_filter = "typeX"
         get_all_templates(template_type_filter_list=[], template_type_filter=type_to_filter, conn=self.mock_conn)
-        expected_sql = "SELECT * FROM Templates WHERE template_type = ? ORDER BY client_id, category_id, template_name, language_code"
+        expected_sql = "SELECT * FROM templates WHERE template_type = ? ORDER BY client_id, category_id, template_name, language_code"
         self.mock_cursor.execute.assert_called_once_with(expected_sql, (type_to_filter,))
 
 

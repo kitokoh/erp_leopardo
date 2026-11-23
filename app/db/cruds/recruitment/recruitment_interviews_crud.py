@@ -20,7 +20,7 @@ def add_interview(interview_data: dict) -> str | None:
     try:
         cursor = conn.cursor()
         query = """
-            INSERT INTO Interviews (
+            INSERT INTO interviews (
                 interview_id, candidate_id, job_opening_id, recruitment_step_id,
                 interviewer_team_member_id, scheduled_at, duration_minutes,
                 interview_type, location_or_link, status_id,
@@ -64,7 +64,7 @@ def get_interview_by_id(interview_id: str) -> dict | None:
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM Interviews WHERE interview_id = ?"
+        query = "SELECT * FROM interviews WHERE interview_id = ?"
         cursor.execute(query, (interview_id,))
         row = cursor.fetchone()
         if row:
@@ -86,7 +86,7 @@ def get_interviews_for_candidate(candidate_id: str, limit: int = 100, offset: in
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM Interviews WHERE candidate_id = ? ORDER BY scheduled_at DESC LIMIT ? OFFSET ?"
+        query = "SELECT * FROM interviews WHERE candidate_id = ? ORDER BY scheduled_at DESC LIMIT ? OFFSET ?"
         cursor.execute(query, (candidate_id, limit, offset))
         rows = cursor.fetchall()
         for row in rows:
@@ -108,7 +108,7 @@ def get_interviews_for_job_opening(job_opening_id: str, limit: int = 100, offset
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM Interviews WHERE job_opening_id = ? ORDER BY scheduled_at DESC LIMIT ? OFFSET ?"
+        query = "SELECT * FROM interviews WHERE job_opening_id = ? ORDER BY scheduled_at DESC LIMIT ? OFFSET ?"
         cursor.execute(query, (job_opening_id, limit, offset))
         rows = cursor.fetchall()
         for row in rows:
@@ -152,7 +152,7 @@ def update_interview(interview_id: str, update_data: dict) -> bool:
         update_fields.append("updated_at = ?")
         params.append(datetime.now())
 
-        query = f"UPDATE Interviews SET {', '.join(update_fields)} WHERE interview_id = ?"
+        query = f"UPDATE interviews SET {', '.join(update_fields)} WHERE interview_id = ?"
         params.append(interview_id)
 
         cursor.execute(query, tuple(params))
@@ -172,7 +172,7 @@ def delete_interview(interview_id: str) -> bool:
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        query = "DELETE FROM Interviews WHERE interview_id = ?"
+        query = "DELETE FROM interviews WHERE interview_id = ?"
         cursor.execute(query, (interview_id,))
         conn.commit()
         return cursor.rowcount > 0
@@ -209,20 +209,20 @@ if __name__ == '__main__':
         try:
             cur_setup = conn_setup.cursor()
             # Get or create InterviewStatus 'Scheduled'
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Scheduled', 'InterviewStatus'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Scheduled', 'InterviewStatus'))
             row = cur_setup.fetchone()
             if row: _dummy_interview_status_scheduled = row[0]
             else:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?,?)", ('Scheduled', 'InterviewStatus'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?,?)", ('Scheduled', 'InterviewStatus'))
                 conn_setup.commit()
                 _dummy_interview_status_scheduled = cur_setup.lastrowid
 
             # Get or create InterviewStatus 'Completed'
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Completed', 'InterviewStatus'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Completed', 'InterviewStatus'))
             row = cur_setup.fetchone()
             if row: _dummy_interview_status_completed = row[0]
             else:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?,?)", ('Completed', 'InterviewStatus'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?,?)", ('Completed', 'InterviewStatus'))
                 conn_setup.commit()
                 _dummy_interview_status_completed = cur_setup.lastrowid
             print(f"Setup: Scheduled Status ID: {_dummy_interview_status_scheduled}, Completed Status ID: {_dummy_interview_status_completed}")

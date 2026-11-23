@@ -11,7 +11,7 @@ def assign_personnel_to_client(client_id: str, personnel_id: int, role_in_projec
         cursor = conn.cursor()
         now = datetime.utcnow().isoformat() + "Z"
         sql = """
-            INSERT INTO Client_AssignedPersonnel (client_id, personnel_id, role_in_project, assigned_at)
+            INSERT INTO client__assigned_personnel (client_id, personnel_id, role_in_project, assigned_at)
             VALUES (?, ?, ?, ?)
         """
         params = (client_id, personnel_id, role_in_project, now)
@@ -36,8 +36,8 @@ def get_assigned_personnel_for_client(client_id: str, role_filter: str = None) -
         cursor = conn.cursor()
         sql = """
             SELECT cap.*, cp.name as personnel_name, cp.role as personnel_role, cp.email as personnel_email, cp.phone as personnel_phone
-            FROM Client_AssignedPersonnel cap
-            JOIN CompanyPersonnel cp ON cap.personnel_id = cp.personnel_id
+            FROM client__assigned_personnel cap
+            JOIN company_personnel cp ON cap.personnel_id = cp.personnel_id
             WHERE cap.client_id = ?
         """
         params = [client_id]
@@ -60,7 +60,7 @@ def unassign_personnel_from_client(assignment_id: int) -> bool:
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM Client_AssignedPersonnel WHERE assignment_id = ?", (assignment_id,))
+        cursor.execute("DELETE FROM client__assigned_personnel WHERE assignment_id = ?", (assignment_id,))
         conn.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:

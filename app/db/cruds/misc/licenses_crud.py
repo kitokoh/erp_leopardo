@@ -57,7 +57,7 @@ def add_license(conn, license_data: dict) -> str | None:
     """
     # SQL query remains the same, but placeholders differ for SQLAlchemy
     sql_insert = """
-        INSERT INTO Licenses (
+        INSERT INTO licenses (
             license_id, user_id, license_type, license_key,
             activation_date, expiration_date, machine_info,
             is_active, created_at, updated_at
@@ -67,7 +67,7 @@ def add_license(conn, license_data: dict) -> str | None:
     """
     # For sqlite3, use ? placeholders
     sql_insert_sqlite = """
-        INSERT INTO Licenses (
+        INSERT INTO licenses (
             license_id, user_id, license_type, license_key,
             activation_date, expiration_date, machine_info,
             is_active, created_at, updated_at
@@ -112,7 +112,7 @@ def get_active_license_for_user(conn, user_id: str) -> dict | None:
     For simplicity, this version returns the first one found that matches.
     """
     sql_query_sa = """
-        SELECT * FROM Licenses
+        SELECT * FROM licenses
         WHERE user_id = :user_id
           AND is_active = 1
           AND (expiration_date IS NULL OR expiration_date > :now_utc_iso)
@@ -120,7 +120,7 @@ def get_active_license_for_user(conn, user_id: str) -> dict | None:
         LIMIT 1
     """
     sql_query_sqlite = """
-        SELECT * FROM Licenses
+        SELECT * FROM licenses
         WHERE user_id = ?
           AND is_active = 1
           AND (expiration_date IS NULL OR expiration_date > ?)
@@ -149,8 +149,8 @@ def deactivate_license(conn, license_id: str) -> bool:
     """
     Deactivates a license by setting is_active to 0.
     """
-    sql_sa = "UPDATE Licenses SET is_active = 0, updated_at = :now_utc_iso WHERE license_id = :license_id"
-    sql_sqlite = "UPDATE Licenses SET is_active = 0, updated_at = ? WHERE license_id = ?"
+    sql_sa = "UPDATE licenses SET is_active = 0, updated_at = :now_utc_iso WHERE license_id = :license_id"
+    sql_sqlite = "UPDATE licenses SET is_active = 0, updated_at = ? WHERE license_id = ?"
     now_utc_iso = datetime.now(timezone.utc).isoformat()
     params_sa = {'now_utc_iso': now_utc_iso, 'license_id': license_id}
     params_sqlite = (now_utc_iso, license_id)
@@ -185,8 +185,8 @@ def get_license_by_key(conn, license_key: str) -> dict | None:
     """
     Retrieves a license by its license_key.
     """
-    sql_sa = "SELECT * FROM Licenses WHERE license_key = :license_key"
-    sql_sqlite = "SELECT * FROM Licenses WHERE license_key = ?"
+    sql_sa = "SELECT * FROM licenses WHERE license_key = :license_key"
+    sql_sqlite = "SELECT * FROM licenses WHERE license_key = ?"
     params_sa = {'license_key': license_key}
     params_sqlite = (license_key,)
     try:
@@ -231,12 +231,12 @@ def update_license(conn, license_id: str, license_data: dict) -> bool:
     if _is_sqlalchemy_conn(conn):
         params_dict['updated_at'] = now_utc_iso
         params_dict['license_id_where'] = license_id # Use a different key for WHERE clause to avoid conflict if license_id is in update data
-        sql_query = f"UPDATE Licenses SET {', '.join(fields)}, updated_at = :updated_at WHERE license_id = :license_id_where"
+        sql_query = f"UPDATE licenses SET {', '.join(fields)}, updated_at = :updated_at WHERE license_id = :license_id_where"
         params_to_use = params_dict
     else:
         params_sqlite_list.append(now_utc_iso) # updated_at
         params_sqlite_list.append(license_id)    # license_id for WHERE
-        sql_query = f"UPDATE Licenses SET {', '.join(fields)}, updated_at = ? WHERE license_id = ?"
+        sql_query = f"UPDATE licenses SET {', '.join(fields)}, updated_at = ? WHERE license_id = ?"
         params_to_use = tuple(params_sqlite_list)
 
     try:
@@ -287,8 +287,8 @@ def get_license_by_key_and_machine(conn, license_key: str, machine_info: str) ->
     Retrieves a license by its license_key and machine_info.
     This is used to check if a specific signed key has already been activated on a particular machine.
     """
-    sql_sa = "SELECT * FROM Licenses WHERE license_key = :license_key AND machine_info = :machine_info"
-    sql_sqlite = "SELECT * FROM Licenses WHERE license_key = ? AND machine_info = ?"
+    sql_sa = "SELECT * FROM licenses WHERE license_key = :license_key AND machine_info = :machine_info"
+    sql_sqlite = "SELECT * FROM licenses WHERE license_key = ? AND machine_info = ?"
     params_sa = {'license_key': license_key, 'machine_info': machine_info}
     params_sqlite = (license_key, machine_info)
     try:
@@ -310,14 +310,14 @@ def has_any_active_complete_license(conn) -> bool:
     An active license is one where is_active is TRUE and expiration_date is in the future (or NULL).
     """
     sql_sa = """
-        SELECT 1 FROM Licenses
+        SELECT 1 FROM licenses
         WHERE license_type = 'complet'
           AND is_active = 1
           AND (expiration_date IS NULL OR expiration_date > :now_utc_iso)
         LIMIT 1
     """
     sql_sqlite = """
-        SELECT 1 FROM Licenses
+        SELECT 1 FROM licenses
         WHERE license_type = 'complet'
           AND is_active = 1
           AND (expiration_date IS NULL OR expiration_date > ?)

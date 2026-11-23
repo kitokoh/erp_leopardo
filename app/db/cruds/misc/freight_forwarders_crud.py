@@ -13,7 +13,7 @@ def add_freight_forwarder(data: dict, conn: sqlite3.Connection = None) -> str | 
     new_forwarder_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat() + "Z"
     sql = """
-        INSERT INTO FreightForwarders (
+        INSERT INTO freight_forwarders (
             forwarder_id, name, contact_person, phone, email, address,
             services_offered, notes, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -34,7 +34,7 @@ def add_freight_forwarder(data: dict, conn: sqlite3.Connection = None) -> str | 
 def get_freight_forwarder_by_id(forwarder_id: str, conn: sqlite3.Connection = None) -> dict | None:
     """Retrieves a freight forwarder by its ID."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM FreightForwarders WHERE forwarder_id = ?", (forwarder_id,))
+    cursor.execute("SELECT * FROM freight_forwarders WHERE forwarder_id = ?", (forwarder_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -42,7 +42,7 @@ def get_freight_forwarder_by_id(forwarder_id: str, conn: sqlite3.Connection = No
 def get_all_freight_forwarders(conn: sqlite3.Connection = None) -> list[dict]:
     """Retrieves all freight forwarders."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM FreightForwarders ORDER BY name")
+    cursor.execute("SELECT * FROM freight_forwarders ORDER BY name")
     rows = cursor.fetchall()
     return [dict(row) for row in rows]
 
@@ -56,7 +56,7 @@ def update_freight_forwarder(forwarder_id: str, data: dict, conn: sqlite3.Connec
     params = [value for key, value in data.items() if key != 'forwarder_id']
     if not set_clauses: return False
     params.append(forwarder_id)
-    sql = f"UPDATE FreightForwarders SET {', '.join(set_clauses)} WHERE forwarder_id = ?"
+    sql = f"UPDATE freight_forwarders SET {', '.join(set_clauses)} WHERE forwarder_id = ?"
     try:
         cursor.execute(sql, tuple(params))
         return cursor.rowcount > 0
@@ -69,7 +69,7 @@ def delete_freight_forwarder(forwarder_id: str, conn: sqlite3.Connection = None)
     """Deletes a freight forwarder. Returns True on success."""
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM FreightForwarders WHERE forwarder_id = ?", (forwarder_id,))
+        cursor.execute("DELETE FROM freight_forwarders WHERE forwarder_id = ?", (forwarder_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error in delete_freight_forwarder: {e}")

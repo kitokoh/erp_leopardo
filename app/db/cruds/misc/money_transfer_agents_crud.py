@@ -49,7 +49,7 @@ class MoneyTransferAgentsCRUD(GenericCRUD):
         now_utc = datetime.now(timezone.utc).isoformat()
 
         sql = """
-            INSERT INTO MoneyTransferAgents (
+            INSERT INTO money_transfer_agents (
                 agent_id, name, agent_type, phone_number, email,
                 country_id, city_id, created_at, updated_at, is_deleted
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

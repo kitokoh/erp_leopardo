@@ -24,7 +24,7 @@ def add_client_visit(data: dict, conn: sqlite3.Connection = None) -> str | None:
             return None
 
     sql = """
-        INSERT INTO ClientVisits (
+        INSERT INTO client_visits (
             visit_id, client_id, visit_date, visit_type, visit_purpose,
             notes_impressions, created_by_user_id, created_at, updated_at
         )
@@ -56,8 +56,8 @@ def get_visits_for_client(client_id: str, conn: sqlite3.Connection = None) -> li
     # Optionally join with Users table to get created_by_username
     sql = """
         SELECT cv.*, u.username AS created_by_username
-        FROM ClientVisits cv
-        LEFT JOIN Users u ON cv.created_by_user_id = u.user_id
+        FROM client_visits cv
+        LEFT JOIN users u ON cv.created_by_user_id = u.user_id
         WHERE cv.client_id = ?
         ORDER BY cv.visit_date DESC, cv.created_at DESC
     """
@@ -74,8 +74,8 @@ def get_client_visit_by_id(visit_id: str, conn: sqlite3.Connection = None) -> di
     cursor = conn.cursor()
     sql = """
         SELECT cv.*, u.username AS created_by_username
-        FROM ClientVisits cv
-        LEFT JOIN Users u ON cv.created_by_user_id = u.user_id
+        FROM client_visits cv
+        LEFT JOIN users u ON cv.created_by_user_id = u.user_id
         WHERE cv.visit_id = ?
     """
     try:
@@ -105,7 +105,7 @@ def update_client_visit(visit_id: str, data: dict, conn: sqlite3.Connection = No
     params = list(fields_to_update.values())
     params.append(visit_id)
 
-    sql = f"UPDATE ClientVisits SET {', '.join(set_clauses)} WHERE visit_id = ?"
+    sql = f"UPDATE client_visits SET {', '.join(set_clauses)} WHERE visit_id = ?"
     try:
         cursor.execute(sql, tuple(params))
         return cursor.rowcount > 0
@@ -118,7 +118,7 @@ def delete_client_visit(visit_id: str, conn: sqlite3.Connection = None) -> bool:
     """Deletes a client visit by its ID."""
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM ClientVisits WHERE visit_id = ?", (visit_id,))
+        cursor.execute("DELETE FROM client_visits WHERE visit_id = ?", (visit_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting client visit {visit_id}: {e}", exc_info=True)

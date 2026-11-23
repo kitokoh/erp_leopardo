@@ -7,12 +7,12 @@ import logging
 def add_template_category(category_name: str, description: str = None, purpose: str = None, conn: sqlite3.Connection = None) -> int | None:
     cursor=conn.cursor()
     try:
-        cursor.execute("INSERT INTO TemplateCategories (category_name, description, purpose) VALUES (?,?,?)", (category_name, description, purpose))
+        cursor.execute("INSERT INTO template_categories (category_name, description, purpose) VALUES (?,?,?)", (category_name, description, purpose))
         return cursor.lastrowid
     except sqlite3.IntegrityError: # Category name likely not unique
         try:
             # Attempt to fetch the existing category's ID if it already exists.
-            cursor.execute("SELECT category_id FROM TemplateCategories WHERE category_name = ?", (category_name,))
+            cursor.execute("SELECT category_id FROM template_categories WHERE category_name = ?", (category_name,))
             row = cursor.fetchone()
             if row:
                 logging.warning(f"Template category '{category_name}' already exists with id {row['category_id']}. Returning existing id.")
@@ -32,7 +32,7 @@ def add_template_category(category_name: str, description: str = None, purpose: 
 def get_template_category_by_id(category_id: int, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT * FROM TemplateCategories WHERE category_id = ?", (category_id,))
+        cursor.execute("SELECT * FROM template_categories WHERE category_id = ?", (category_id,))
         row = cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -43,7 +43,7 @@ def get_template_category_by_id(category_id: int, conn: sqlite3.Connection = Non
 def get_template_category_by_name(category_name: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT * FROM TemplateCategories WHERE category_name = ?", (category_name,))
+        cursor.execute("SELECT * FROM template_categories WHERE category_name = ?", (category_name,))
         row = cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -55,7 +55,7 @@ def get_all_template_categories(conn: sqlite3.Connection = None) -> list[dict]:
     logging.info("Attempting to fetch all template categories.")
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT * FROM TemplateCategories ORDER BY category_name")
+        cursor.execute("SELECT * FROM template_categories ORDER BY category_name")
         rows = cursor.fetchall()
         logging.info(f"Found {len(rows)} template categories.")
         return [dict(row) for row in rows]
@@ -86,7 +86,7 @@ def update_template_category(category_id: int, new_name: str = None, new_descrip
         logging.info("No valid fields to update in update_template_category.") # Should be unreachable if first check is correct
         return False
 
-    sql = f"UPDATE TemplateCategories SET {', '.join(set_clauses)} WHERE category_id = ?"
+    sql = f"UPDATE template_categories SET {', '.join(set_clauses)} WHERE category_id = ?"
     params.append(category_id)
 
     try:
@@ -100,7 +100,7 @@ def update_template_category(category_id: int, new_name: str = None, new_descrip
 def delete_template_category(category_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM TemplateCategories WHERE category_id = ?", (category_id,))
+        cursor.execute("DELETE FROM template_categories WHERE category_id = ?", (category_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logging.error(f"Failed to delete template category {category_id}: {e}")

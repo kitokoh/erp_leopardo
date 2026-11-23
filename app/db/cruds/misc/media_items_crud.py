@@ -18,7 +18,7 @@ def get_all_media_items(filters: dict = None, conn: sqlite3.Connection = None, l
     # db = conn if conn else get_db_connection()
     # db.row_factory = sqlite3.Row
     # cursor = db.cursor()
-    # query = "SELECT * FROM MediaItems"
+    # query = "SELECT * FROM media_items"
     # params = []
     # # Add filter handling, limit, offset as in other CRUD modules
     # try:

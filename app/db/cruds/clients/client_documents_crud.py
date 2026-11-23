@@ -41,7 +41,7 @@ def add_client_document(data: dict, conn: sqlite3.Connection = None) -> str | No
     # Note: is_deleted and deleted_at columns are added to the table schema.
     # They will take their DEFAULT values (0 and NULL respectively) on INSERT.
     sql = """
-        INSERT INTO ClientDocuments (
+        INSERT INTO client_documents (
             document_id, client_id, project_id, order_identifier,
             document_name, file_name_on_disk, file_path_relative,
             document_type_generated, source_template_id,
@@ -92,7 +92,7 @@ def create_new_document_version(old_document_id: str, new_document_data: dict, c
     # 1. Mark old document as not latest
     try:
         logging.info(f"Marking old document {old_document_id} as not latest.")
-        sql_update_old = "UPDATE ClientDocuments SET is_latest_version = 0, updated_at = ? WHERE document_id = ?"
+        sql_update_old = "UPDATE client_documents SET is_latest_version = 0, updated_at = ? WHERE document_id = ?"
         cursor.execute(sql_update_old, (now_utc_iso, old_document_id))
         if cursor.rowcount == 0:
             logging.warning(f"Old document {old_document_id} not found or no change made while marking not latest.")
@@ -163,7 +163,7 @@ def delete_client_document(document_id: str, conn: sqlite3.Connection = None) ->
     now_utc_iso = datetime.utcnow().isoformat()
     try:
         logging.info(f"Attempting to soft delete client document with ID: {document_id}")
-        sql = "UPDATE ClientDocuments SET is_deleted = 1, deleted_at = ? WHERE document_id = ?"
+        sql = "UPDATE client_documents SET is_deleted = 1, deleted_at = ? WHERE document_id = ?"
         cursor.execute(sql, (now_utc_iso, document_id))
 
         if cursor.rowcount > 0:
@@ -234,7 +234,7 @@ def get_documents_for_client(client_id: str, filters: dict = None, include_delet
                 conditions.append("order_identifier = ?")
                 params.append(order_identifier_filter)
 
-        sql = f"SELECT * FROM ClientDocuments WHERE {' AND '.join(conditions)} ORDER BY created_at DESC"
+        sql = f"SELECT * FROM client_documents WHERE {' AND '.join(conditions)} ORDER BY created_at DESC"
 
         cursor = conn.cursor()
         cursor.execute(sql, tuple(params))
@@ -273,7 +273,7 @@ def update_client_document(document_id: str, data: dict, conn: sqlite3.Connectio
 # (Keep existing ClientDocumentNotes functions as they are, assuming they are not part of this subtask)
 @_manage_conn
 def get_client_document_notes(client_id: str, document_type: str = None, language_code: str = None, is_active: bool = None, conn: sqlite3.Connection = None) -> list[dict]:
-    cursor=conn.cursor(); sql="SELECT * FROM ClientDocumentNotes WHERE client_id = ?"; params=[client_id]
+    cursor=conn.cursor(); sql="SELECT * FROM client_document_notes WHERE client_id = ?"; params=[client_id]
     if document_type: sql+=" AND document_type = ?"; params.append(document_type)
     if language_code: sql+=" AND language_code = ?"; params.append(language_code)
     if is_active is not None: sql+=" AND is_active = ?"; params.append(1 if is_active else 0)
@@ -294,7 +294,7 @@ def add_client_document_note(data: dict, conn: sqlite3.Connection = None) -> int
     """
     cursor = conn.cursor()
     sql = """
-        INSERT INTO ClientDocumentNotes (
+        INSERT INTO client_document_notes (
             client_id, document_type, language_code, note_content, is_active
         ) VALUES (?, ?, ?, ?, ?)
     """
@@ -354,7 +354,7 @@ def get_pdf_documents_for_order(commande_id: str, conn: sqlite3.Connection = Non
     # For now, assume ClientDocuments has client_id and file_path_relative.
     sql = """
         SELECT document_id, client_id, document_name, file_path_relative, document_type_generated, created_at
-        FROM ClientDocuments
+        FROM client_documents
         WHERE order_identifier = ?
           AND (UPPER(document_type_generated) LIKE '%PDF' OR UPPER(file_name_on_disk) LIKE '%.PDF')
     """

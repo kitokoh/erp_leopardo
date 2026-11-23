@@ -40,7 +40,7 @@ def add_product_to_client_or_project(link_data: dict, conn: sqlite3.Connection =
     line_weight = link_data.get('line_weight')
     line_dimensions_notes = link_data.get('line_dimensions_notes')
 
-    sql="""INSERT INTO ClientProjectProducts
+    sql="""INSERT INTO client_project_products
              (client_id, project_id, product_id, quantity, unit_price_override,
               total_price_calculated, serial_number, purchase_confirmed_at, added_at, added_by_user_id,
               client_specific_product_name, line_description, line_weight, line_dimensions_notes)
@@ -112,7 +112,7 @@ def update_client_project_product(link_id: int, data: dict, conn: sqlite3.Connec
     params_list = list(to_set.values())
     params_list.append(link_id)
 
-    sql = f"UPDATE ClientProjectProducts SET {', '.join(set_c)} WHERE client_project_product_id = ?"
+    sql = f"UPDATE client_project_products SET {', '.join(set_c)} WHERE client_project_product_id = ?"
     try:
         cursor.execute(sql,tuple(params_list))
         return cursor.rowcount > 0
@@ -124,7 +124,7 @@ def update_client_project_product(link_id: int, data: dict, conn: sqlite3.Connec
 def remove_product_from_client_or_project(link_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM ClientProjectProducts WHERE client_project_product_id = ?", (link_id,))
+        cursor.execute("DELETE FROM client_project_products WHERE client_project_product_id = ?", (link_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"DB error in remove_product_from_client_or_project for link ID {link_id}: {e}")
@@ -138,8 +138,8 @@ def get_client_project_product_by_id(link_id: int, conn: sqlite3.Connection = No
                   p.product_name, p.description as product_description, p.category as product_category,
                   p.base_unit_price, p.unit_of_measure, p.weight as global_product_weight,
                   p.dimensions as global_product_dimensions, p.language_code
-           FROM ClientProjectProducts cpp
-           JOIN Products p ON cpp.product_id = p.product_id
+           FROM client_project_products cpp
+           JOIN products p ON cpp.product_id = p.product_id
            WHERE cpp.client_project_product_id = ?"""
     # Note: cpp.* va chercher toutes les colonnes de ClientProjectProducts, y compris les nouvelles.
     # Les alias global_product_weight et global_product_dimensions sont pour distinguer des line_weight etc.
@@ -167,8 +167,8 @@ def get_products_for_client_or_project(client_id: str, project_id: str = None, c
                     p.product_name, p.description as product_description, p.category as product_category,
                     p.base_unit_price, p.unit_of_measure, p.weight as global_product_weight,
                     p.dimensions as global_product_dimensions, p.language_code
-             FROM ClientProjectProducts cpp
-             JOIN Products p ON cpp.product_id = p.product_id
+             FROM client_project_products cpp
+             JOIN products p ON cpp.product_id = p.product_id
              WHERE cpp.client_id = ?"""
     # Note: cpp.* va chercher toutes les colonnes de ClientProjectProducts.
     params = [client_id]
@@ -199,7 +199,7 @@ def get_distinct_purchase_confirmed_at_for_client(client_id: str, conn: sqlite3.
     cursor = conn.cursor()
     sql = """
         SELECT DISTINCT purchase_confirmed_at
-        FROM ClientProjectProducts
+        FROM client_project_products
         WHERE client_id = ? AND purchase_confirmed_at IS NOT NULL
         ORDER BY purchase_confirmed_at DESC
     """
@@ -220,8 +220,8 @@ def get_product_usage_counts(conn: sqlite3.Connection = None) -> list[dict]:
         SELECT
             p.product_name,
             COUNT(cpp.client_project_product_id) as usage_count
-        FROM ClientProjectProducts cpp
-        JOIN Products p ON cpp.product_id = p.product_id
+        FROM client_project_products cpp
+        JOIN products p ON cpp.product_id = p.product_id
         GROUP BY p.product_id, p.product_name
         ORDER BY usage_count DESC
     """
@@ -250,8 +250,8 @@ def get_client_purchase_history(client_id: str, conn: sqlite3.Connection = None)
             cpp.purchase_confirmed_at AS purchase_date,
             cpp.unit_price_override, /* For context if needed */
             p.base_unit_price /* For context if needed */
-        FROM ClientProjectProducts cpp
-        JOIN Products p ON cpp.product_id = p.product_id
+        FROM client_project_products cpp
+        JOIN products p ON cpp.product_id = p.product_id
         WHERE cpp.client_id = ? AND cpp.purchase_confirmed_at IS NOT NULL
         ORDER BY cpp.purchase_confirmed_at DESC
     """

@@ -34,7 +34,7 @@ def add_partner_category(category_data_or_name: str | dict, description: str = N
     created_at = datetime.utcnow().isoformat()
     updated_at = created_at
 
-    sql = "INSERT INTO PartnerCategories (category_name, description, created_at, updated_at) VALUES (?, ?, ?, ?)"
+    sql = "INSERT INTO partner_categories (category_name, description, created_at, updated_at) VALUES (?, ?, ?, ?)"
     try:
         cursor.execute(sql, (name, desc_val, created_at, updated_at))
         logger.info(f"Partner category '{name}' added with ID: {cursor.lastrowid}")
@@ -50,21 +50,21 @@ def add_partner_category(category_data_or_name: str | dict, description: str = N
 @_manage_conn
 def get_partner_category_by_id(category_id: int, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM PartnerCategories WHERE partner_category_id = ?", (category_id,))
+    cursor.execute("SELECT * FROM partner_categories WHERE partner_category_id = ?", (category_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
 @_manage_conn
 def get_partner_category_by_name(name: str, conn: sqlite3.Connection = None, **kwargs) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM PartnerCategories WHERE category_name = ?", (name,))
+    cursor.execute("SELECT * FROM partner_categories WHERE category_name = ?", (name,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
 @_manage_conn
 def get_all_partner_categories(conn: sqlite3.Connection = None) -> list[dict]:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM PartnerCategories ORDER BY category_name")
+    cursor.execute("SELECT * FROM partner_categories ORDER BY category_name")
     return [dict(row) for row in cursor.fetchall()]
 
 @_manage_conn
@@ -100,7 +100,7 @@ def update_partner_category(category_id: int, category_data_or_name: str | dict,
     fields_to_update.append("updated_at = ?")
     params.append(category_id)
 
-    sql = f"UPDATE PartnerCategories SET {', '.join(fields_to_update)} WHERE partner_category_id = ?"
+    sql = f"UPDATE partner_categories SET {', '.join(fields_to_update)} WHERE partner_category_id = ?"
     try:
         cursor.execute(sql, tuple(params))
         return cursor.rowcount > 0
@@ -115,7 +115,7 @@ def update_partner_category(category_id: int, category_data_or_name: str | dict,
 def delete_partner_category(category_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM PartnerCategories WHERE partner_category_id = ?", (category_id,))
+        cursor.execute("DELETE FROM partner_categories WHERE partner_category_id = ?", (category_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting partner category {category_id}: {e}")
@@ -143,7 +143,7 @@ def add_partner(partner_data: dict, conn: sqlite3.Connection = None) -> str | No
             return None
 
     sql = """
-        INSERT INTO Partners (partner_id, partner_name, partner_category_id, contact_person_name, email,
+        INSERT INTO partners (partner_id, partner_name, partner_category_id, contact_person_name, email,
                               phone, address, services_offered, notes,
                               status, website_url, collaboration_start_date, collaboration_end_date, partner_type,
                               created_at, updated_at)
@@ -180,7 +180,7 @@ def add_partner(partner_data: dict, conn: sqlite3.Connection = None) -> str | No
 @_manage_conn
 def get_partner_by_id(partner_id: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Partners WHERE partner_id = ?", (partner_id,))
+    cursor.execute("SELECT * FROM partners WHERE partner_id = ?", (partner_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -188,14 +188,14 @@ def get_partner_by_id(partner_id: str, conn: sqlite3.Connection = None) -> dict 
 def get_partner_by_email(email: str, conn: sqlite3.Connection = None) -> dict | None:
     if not email: return None
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Partners WHERE email = ?", (email,))
+    cursor.execute("SELECT * FROM partners WHERE email = ?", (email,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
 @_manage_conn
 def get_all_partners(filters: dict = None, conn: sqlite3.Connection = None) -> list[dict]:
     cursor = conn.cursor()
-    sql = "SELECT p.*, pc.category_name as partner_category_name FROM Partners p LEFT JOIN PartnerCategories pc ON p.partner_category_id = pc.partner_category_id"
+    sql = "SELECT p.*, pc.category_name as partner_category_name FROM partners p LEFT JOIN partner_categories pc ON p.partner_category_id = pc.partner_category_id"
     query_params = []
     conditions = []
 
@@ -243,7 +243,7 @@ def update_partner(partner_id: str, partner_data: dict, conn: sqlite3.Connection
     params = list(fields_to_update.values())
     params.append(partner_id)
 
-    sql = f"UPDATE Partners SET {', '.join(set_clauses)} WHERE partner_id = ?"
+    sql = f"UPDATE partners SET {', '.join(set_clauses)} WHERE partner_id = ?"
     try:
         cursor.execute(sql, tuple(params))
         return cursor.rowcount > 0
@@ -258,7 +258,7 @@ def update_partner(partner_id: str, partner_data: dict, conn: sqlite3.Connection
 def delete_partner(partner_id: str, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM Partners WHERE partner_id = ?", (partner_id,))
+        cursor.execute("DELETE FROM partners WHERE partner_id = ?", (partner_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting partner {partner_id}: {e}")
@@ -295,7 +295,7 @@ def add_partner_contact(partner_id: str, contact_data: dict, conn: sqlite3.Conne
     now = datetime.utcnow().isoformat()
 
     sql_link = """
-        INSERT INTO PartnerContacts (partner_id, contact_id, is_primary, can_receive_documents, created_at, updated_at)
+        INSERT INTO partner_contacts (partner_id, contact_id, is_primary, can_receive_documents, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)
     """
     params_link = (
@@ -317,7 +317,7 @@ def add_partner_contact(partner_id: str, contact_data: dict, conn: sqlite3.Conne
         logger.warning(f"Failed to link contact {central_contact_id} to partner {partner_id}. Link might already exist. Error: {e}")
         # Check if it exists and return its ID if so? Or just return None. For now, None.
         # To get existing:
-        # cursor.execute("SELECT partner_contact_id FROM PartnerContacts WHERE partner_id = ? AND contact_id = ?", (partner_id, central_contact_id))
+        # cursor.execute("SELECT partner_contact_id FROM partner_contacts WHERE partner_id = ? AND contact_id = ?", (partner_id, central_contact_id))
         # existing_row = cursor.fetchone()
         # if existing_row: return existing_row['partner_contact_id']
         return None
@@ -337,8 +337,8 @@ def get_partner_contact_by_id(partner_contact_id: int, conn: sqlite3.Connection 
     sql = """
         SELECT c.*, pc.partner_contact_id, pc.partner_id, pc.is_primary, pc.can_receive_documents,
                pc.created_at AS link_created_at, pc.updated_at AS link_updated_at
-        FROM Contacts c
-        JOIN PartnerContacts pc ON c.contact_id = pc.contact_id
+        FROM contacts c
+        JOIN partner_contacts pc ON c.contact_id = pc.contact_id
         WHERE pc.partner_contact_id = ?
     """
     cursor.execute(sql, (partner_contact_id,))
@@ -355,8 +355,8 @@ def get_contacts_for_partner(partner_id: str, conn: sqlite3.Connection = None) -
     sql = """
         SELECT c.*, pc.partner_contact_id, pc.is_primary, pc.can_receive_documents,
                pc.created_at AS link_created_at, pc.updated_at AS link_updated_at
-        FROM Contacts c
-        JOIN PartnerContacts pc ON c.contact_id = pc.contact_id
+        FROM contacts c
+        JOIN partner_contacts pc ON c.contact_id = pc.contact_id
         WHERE pc.partner_id = ?
         ORDER BY c.name, c.displayName
     """
@@ -383,7 +383,7 @@ def update_partner_contact(partner_contact_id: int, contact_data: dict, conn: sq
     updated_link = False
 
     # Step 1: Get central_contact_id from PartnerContacts
-    cursor.execute("SELECT contact_id FROM PartnerContacts WHERE partner_contact_id = ?", (partner_contact_id,))
+    cursor.execute("SELECT contact_id FROM partner_contacts WHERE partner_contact_id = ?", (partner_contact_id,))
     link_row = cursor.fetchone()
     if not link_row:
         logger.error(f"PartnerContacts link with ID {partner_contact_id} not found.")
@@ -425,7 +425,7 @@ def update_partner_contact(partner_contact_id: int, contact_data: dict, conn: sq
         link_params_sql.append(now)
         link_params_sql.append(partner_contact_id)
 
-        sql_update_link = f"UPDATE PartnerContacts SET {', '.join(link_fields_to_update_sql)} WHERE partner_contact_id = ?"
+        sql_update_link = f"UPDATE partner_contacts SET {', '.join(link_fields_to_update_sql)} WHERE partner_contact_id = ?"
         try:
             cursor.execute(sql_update_link, tuple(link_params_sql))
             if cursor.rowcount > 0:
@@ -445,7 +445,7 @@ def delete_partner_contact(partner_contact_id: int, conn: sqlite3.Connection = N
     """
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM PartnerContacts WHERE partner_contact_id = ?", (partner_contact_id,))
+        cursor.execute("DELETE FROM partner_contacts WHERE partner_contact_id = ?", (partner_contact_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting partner contact {contact_id}: {e}")
@@ -461,7 +461,7 @@ def delete_contacts_for_partner(partner_id: str, conn: sqlite3.Connection = None
     """
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM PartnerContacts WHERE partner_id = ?", (partner_id,))
+        cursor.execute("DELETE FROM partner_contacts WHERE partner_id = ?", (partner_id,))
         # cursor.rowcount will indicate how many rows were actually deleted.
         # For this function, returning True on successful execution (no error) is typical.
         logger.info(f"Attempted deletion of all contacts for partner {partner_id}. Rows affected: {cursor.rowcount}")
@@ -474,12 +474,12 @@ def delete_contacts_for_partner(partner_id: str, conn: sqlite3.Connection = None
 @_manage_conn
 def link_partner_to_category(partner_id: str, category_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
-    sql = "INSERT OR IGNORE INTO PartnerCategoryLink (partner_id, category_id) VALUES (?, ?)"
+    sql = "INSERT OR IGNORE INTO partner_category_link (partner_id, category_id) VALUES (?, ?)"
     try:
         cursor.execute(sql, (partner_id, category_id))
         # INSERT OR IGNORE won't increment rowcount if it's ignored.
         # We can check if the link exists after to confirm success.
-        cursor.execute("SELECT 1 FROM PartnerCategoryLink WHERE partner_id = ? AND category_id = ?", (partner_id, category_id))
+        cursor.execute("SELECT 1 FROM partner_category_link WHERE partner_id = ? AND category_id = ?", (partner_id, category_id))
         return cursor.fetchone() is not None
     except sqlite3.Error as e:
         logger.error(f"Database error linking partner {partner_id} to category {category_id}: {e}")
@@ -488,7 +488,7 @@ def link_partner_to_category(partner_id: str, category_id: int, conn: sqlite3.Co
 @_manage_conn
 def unlink_partner_from_category(partner_id: str, category_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
-    sql = "DELETE FROM PartnerCategoryLink WHERE partner_id = ? AND category_id = ?"
+    sql = "DELETE FROM partner_category_link WHERE partner_id = ? AND category_id = ?"
     try:
         cursor.execute(sql, (partner_id, category_id))
         return cursor.rowcount > 0
@@ -501,8 +501,8 @@ def get_categories_for_partner(partner_id: str, conn: sqlite3.Connection = None)
     cursor = conn.cursor()
     sql = """
         SELECT pc.*
-        FROM PartnerCategories pc
-        JOIN PartnerCategoryLink pcl ON pc.partner_category_id = pcl.partner_category_id
+        FROM partner_categories pc
+        JOIN partner_category_link pcl ON pc.partner_category_id = pcl.partner_category_id
         WHERE pcl.partner_id = ? ORDER BY pc.category_name
     """
     cursor.execute(sql, (partner_id,))
@@ -513,8 +513,8 @@ def get_partners_in_category(category_id: int, conn: sqlite3.Connection = None) 
     cursor = conn.cursor()
     sql = """
         SELECT p.*
-        FROM Partners p
-        JOIN PartnerCategoryLink pcl ON p.partner_id = pcl.partner_id
+        FROM partners p
+        JOIN partner_category_link pcl ON p.partner_id = pcl.partner_id
         WHERE pcl.partner_category_id = ? ORDER BY p.partner_name
     """
     cursor.execute(sql, (category_id,))
@@ -534,7 +534,7 @@ def add_partner_document(data: dict, conn: sqlite3.Connection = None) -> str | N
             return None
 
     sql = """
-        INSERT INTO PartnerDocuments (document_id, partner_id, document_name, file_path_relative,
+        INSERT INTO partner_documents (document_id, partner_id, document_name, file_path_relative,
                                       document_type, description, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     """
@@ -555,14 +555,14 @@ def add_partner_document(data: dict, conn: sqlite3.Connection = None) -> str | N
 @_manage_conn
 def get_documents_for_partner(partner_id: str, conn: sqlite3.Connection = None) -> list[dict]:
     cursor = conn.cursor()
-    sql = "SELECT * FROM PartnerDocuments WHERE partner_id = ? ORDER BY created_at DESC"
+    sql = "SELECT * FROM partner_documents WHERE partner_id = ? ORDER BY created_at DESC"
     cursor.execute(sql, (partner_id,))
     return [dict(row) for row in cursor.fetchall()]
 
 @_manage_conn
 def get_partner_document_by_id(document_id: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
-    sql = "SELECT * FROM PartnerDocuments WHERE document_id = ?"
+    sql = "SELECT * FROM partner_documents WHERE document_id = ?"
     cursor.execute(sql, (document_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
@@ -584,7 +584,7 @@ def update_partner_document(document_id: str, data: dict, conn: sqlite3.Connecti
     params = list(update_fields.values())
     params.append(document_id)
 
-    sql = f"UPDATE PartnerDocuments SET {', '.join(set_clauses)} WHERE document_id = ?"
+    sql = f"UPDATE partner_documents SET {', '.join(set_clauses)} WHERE document_id = ?"
     try:
         cursor.execute(sql, tuple(params))
         return cursor.rowcount > 0
@@ -595,7 +595,7 @@ def update_partner_document(document_id: str, data: dict, conn: sqlite3.Connecti
 @_manage_conn
 def delete_partner_document(document_id: str, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
-    sql = "DELETE FROM PartnerDocuments WHERE document_id = ?"
+    sql = "DELETE FROM partner_documents WHERE document_id = ?"
     try:
         cursor.execute(sql, (document_id,))
         return cursor.rowcount > 0
@@ -655,7 +655,7 @@ def add_partner_interaction(interaction_data: dict, conn: sqlite3.Connection = N
             return None
 
     sql = """
-        INSERT INTO PartnerInteractions (interaction_id, partner_id, interaction_date, interaction_type, notes, created_at, updated_at)
+        INSERT INTO partner_interactions (interaction_id, partner_id, interaction_date, interaction_type, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
     """
     params = (
@@ -683,7 +683,7 @@ def get_interactions_for_partner(partner_id: str, conn: sqlite3.Connection = Non
     """Retrieves all interactions for a specific partner."""
     cursor = conn.cursor()
     sql = """
-        SELECT * FROM PartnerInteractions
+        SELECT * FROM partner_interactions
         WHERE partner_id = ?
         ORDER BY interaction_date DESC, created_at DESC
     """
@@ -718,7 +718,7 @@ def update_partner_interaction(interaction_id: str, interaction_data: dict, conn
     params = list(fields_to_update.values())
     params.append(interaction_id)
 
-    sql = f"UPDATE PartnerInteractions SET {', '.join(set_clauses)} WHERE interaction_id = ?"
+    sql = f"UPDATE partner_interactions SET {', '.join(set_clauses)} WHERE interaction_id = ?"
     try:
         cursor.execute(sql, tuple(params))
         if cursor.rowcount > 0:
@@ -735,7 +735,7 @@ def update_partner_interaction(interaction_id: str, interaction_data: dict, conn
 def delete_partner_interaction(interaction_id: str, conn: sqlite3.Connection = None) -> bool:
     """Deletes a partner interaction."""
     cursor = conn.cursor()
-    sql = "DELETE FROM PartnerInteractions WHERE interaction_id = ?"
+    sql = "DELETE FROM partner_interactions WHERE interaction_id = ?"
     try:
         cursor.execute(sql, (interaction_id,))
         if cursor.rowcount > 0:

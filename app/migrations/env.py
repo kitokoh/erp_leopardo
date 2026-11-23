@@ -50,7 +50,7 @@ from app.models.db.misc import (
     proforma_invoice_items, proforma_invoices, recruitmentsteps,
     referents, regions, reportconfigfields, reportconfigfilters,
     reportconfigurations, savtickets, scheduledemails, sectors,
-    smtpconfigs, tags, tasks, teammembers, templatecategories,
+    smtpconfigs, tags, task_dependency, tasks, teammembers, templatecategories,
     templates, transporters, usecases
 )
 from app.models.db.orders import commande, commandedocumentnotes, commandeitems

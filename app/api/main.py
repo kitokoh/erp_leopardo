@@ -37,6 +37,26 @@ async def lifespan(app: FastAPI):
     db_path = os.getenv("DATABASE_PATH") or CONFIG["database_path"]
     session_manager.initialize_engine_and_session(db_path)
     logging.getLogger(__name__).info("API database initialised at %s", db_path)
+
+    # Seed the production statuses (Planning / En production / Livre for orders,
+    # A faire / En cours / Termine for steps). Without them a production order
+    # is created with a NULL status and the production dropdowns are empty.
+    # The seeder is idempotent and never raises, so a failure here cannot stop
+    # the API from starting.
+    try:
+        from app.db.seeders.production_status_seeder import seed_production_statuses
+        session = session_manager.get_session()
+        try:
+            result = seed_production_statuses(db=session)
+            logging.getLogger(__name__).info(
+                "Production statuses ready (created=%s, existing=%s)",
+                result.get("created"), result.get("existing"),
+            )
+        finally:
+            session.close()
+    except Exception as e:  # pragma: no cover - defensive
+        logging.getLogger(__name__).warning("Production status seeding skipped: %s", e)
+
     yield
 
 

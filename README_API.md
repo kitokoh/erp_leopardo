@@ -54,6 +54,28 @@ Apply the migrations (creates/updates the schema):
 
 The API also runs this automatically at startup via `run_api.sh`.
 
+### Migrations
+
+| Revision | What it does |
+|---|---|
+| `a6de7289bbd6` | Initial schema (all tables). |
+| `b7f1c2d4e5a6` | Adds `task_dependencies` — the execution-order edges between production steps. |
+
+### Seeded on startup
+
+The API lifespan seeds the production statuses if they are missing (idempotent,
+never overwrites an existing row):
+
+* orders (`status_type='Project'`): **Planning**, **En production**, **Livre**
+* steps (`status_type='Task'`): **A faire**, **En cours**, **Termine**
+
+Without them a production order is created with a NULL status and the
+production dropdowns are empty. To seed manually:
+
+```bash
+.venv/bin/python -m app.db.seeders.production_status_seeder
+```
+
 ## 5. Launch
 
 **Recommended — the helper script** (loads `.env`, runs migrations, starts uvicorn):
@@ -94,8 +116,19 @@ curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/
 ## 7. Tests
 
 ```bash
+# Production flow (order -> steps -> progress -> delete) + real step dependencies
 API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/test_production_flow.py -q
+
+# Clients and users CRUD, run against a real migrated SQLite database
+API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/test_clients_crud.py app/tests/db/test_users_crud.py -q
+
+# Everything under app/tests/db (many modules are still legacy and fail)
+API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/ -q --continue-on-collection-errors
 ```
+
+`test_clients_crud.py` and `test_users_crud.py` build their own database by
+running `alembic upgrade head` into a temporary file, so they exercise the real
+schema instead of a hand-written one.
 
 ## 8. Troubleshooting
 
@@ -106,3 +139,5 @@ API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/test_production_flow
 | `no such table: ...` | Migrations not applied: `.venv/bin/python -m alembic upgrade head`. |
 | `ModuleNotFoundError: PyQt5` | You imported a GUI module. The API itself does not need Qt; install `requirements-api.txt`, not the GUI stack. |
 | `OSError: cannot load library 'libgobject-2.0-0'` (WeasyPrint) | Install the system libraries from step 1. |
+| Production order created with a NULL status | The statuses were not seeded. Restart the API (the lifespan seeds them) or run the seeder command from section 4. |
+| `no such table: task_dependencies` | Migration `b7f1c2d4e5a6` not applied: `.venv/bin/python -m alembic upgrade head`. |

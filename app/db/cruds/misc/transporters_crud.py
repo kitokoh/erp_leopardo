@@ -13,7 +13,7 @@ def add_transporter(data: dict, conn: sqlite3.Connection = None) -> str | None:
     now = datetime.utcnow().isoformat()
 
     sql = """
-        INSERT INTO Transporters (transporter_id, name, contact_person, phone, email, address, service_area, notes, latitude, longitude, current_cargo, created_at, updated_at)
+        INSERT INTO transporters (transporter_id, name, contact_person, phone, email, address, service_area, notes, latitude, longitude, current_cargo, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
     params = (
@@ -41,14 +41,14 @@ def add_transporter(data: dict, conn: sqlite3.Connection = None) -> str | None:
 @_manage_conn
 def get_transporter_by_id(transporter_id: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Transporters WHERE transporter_id = ?", (transporter_id,))
+    cursor.execute("SELECT * FROM transporters WHERE transporter_id = ?", (transporter_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
 @_manage_conn
 def get_all_transporters(conn: sqlite3.Connection = None) -> list[dict]:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Transporters ORDER BY name")
+    cursor.execute("SELECT * FROM transporters ORDER BY name")
     return [dict(row) for row in cursor.fetchall()]
 
 @_manage_conn
@@ -65,7 +65,7 @@ def update_transporter(transporter_id: str, data: dict, conn: sqlite3.Connection
     set_clauses = [f"{k} = ?" for k in to_set.keys()]
     params_list = list(to_set.values())
     params_list.append(transporter_id)
-    sql = f"UPDATE Transporters SET {', '.join(set_clauses)} WHERE transporter_id = ?"
+    sql = f"UPDATE transporters SET {', '.join(set_clauses)} WHERE transporter_id = ?"
     try:
         cursor.execute(sql, tuple(params_list))
         return cursor.rowcount > 0
@@ -77,7 +77,7 @@ def update_transporter(transporter_id: str, data: dict, conn: sqlite3.Connection
 def delete_transporter(transporter_id: str, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM Transporters WHERE transporter_id = ?", (transporter_id,))
+        cursor.execute("DELETE FROM transporters WHERE transporter_id = ?", (transporter_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting transporter {transporter_id}: {e}")

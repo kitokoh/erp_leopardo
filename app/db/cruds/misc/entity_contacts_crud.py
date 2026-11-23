@@ -17,7 +17,7 @@ def link_contact_to_entity(entity_id: str, entity_type: str, contact_id: int,
     cursor = conn.cursor()
     now = datetime.utcnow().isoformat()
     sql = """
-        INSERT INTO EntityContacts
+        INSERT INTO entity_contacts
             (entity_id, entity_type, contact_id, role_in_entity, is_primary, can_receive_documents, notes, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     """
@@ -44,7 +44,7 @@ def unlink_contact_from_entity(entity_contact_id: int, conn: sqlite3.Connection 
     Returns True if the link was deleted, False otherwise.
     """
     cursor = conn.cursor()
-    sql = "DELETE FROM EntityContacts WHERE entity_contact_id = ?"
+    sql = "DELETE FROM entity_contacts WHERE entity_contact_id = ?"
     try:
         cursor.execute(sql, (entity_contact_id,))
         if cursor.rowcount > 0:
@@ -68,8 +68,8 @@ def get_contacts_for_entity(entity_id: str, entity_type: str, conn: sqlite3.Conn
         SELECT c.*, ec.entity_contact_id, ec.role_in_entity,
                ec.is_primary, ec.can_receive_documents, ec.notes AS link_notes,
                ec.created_at AS link_created_at, ec.updated_at AS link_updated_at
-        FROM Contacts c
-        JOIN EntityContacts ec ON c.contact_id = ec.contact_id
+        FROM contacts c
+        JOIN entity_contacts ec ON c.contact_id = ec.contact_id
         WHERE ec.entity_id = ? AND ec.entity_type = ?
         ORDER BY ec.is_primary DESC, c.name, c.displayName
     """
@@ -117,7 +117,7 @@ def update_entity_contact_link(entity_contact_id: int, details: dict, conn: sqli
     params_sql.append(now)
     params_sql.append(entity_contact_id)
 
-    sql_update_link = f"UPDATE EntityContacts SET {', '.join(fields_to_update_sql)} WHERE entity_contact_id = ?"
+    sql_update_link = f"UPDATE entity_contacts SET {', '.join(fields_to_update_sql)} WHERE entity_contact_id = ?"
 
     try:
         cursor.execute(sql_update_link, tuple(params_sql))
@@ -128,7 +128,7 @@ def update_entity_contact_link(entity_contact_id: int, details: dict, conn: sqli
             # This could mean the link ID doesn't exist, or values are the same
             logger.warning(f"No rows updated for entity_contact_id {entity_contact_id}. Link may not exist or data unchanged.")
             # Check if exists to differentiate
-            cursor.execute("SELECT 1 FROM EntityContacts WHERE entity_contact_id = ?", (entity_contact_id,))
+            cursor.execute("SELECT 1 FROM entity_contacts WHERE entity_contact_id = ?", (entity_contact_id,))
             return cursor.fetchone() is not None # True if exists (even if data unchanged), False if not found
     except sqlite3.Error as e:
         logger.error(f"Database error updating link entity_contact_id {entity_contact_id}: {e}")
@@ -145,8 +145,8 @@ def get_entity_contact_link_details(entity_contact_id: int, conn: sqlite3.Connec
         SELECT c.*, ec.entity_contact_id, ec.entity_id, ec.entity_type,
                ec.role_in_entity, ec.is_primary, ec.can_receive_documents, ec.notes AS link_notes,
                ec.created_at AS link_created_at, ec.updated_at AS link_updated_at
-        FROM Contacts c
-        JOIN EntityContacts ec ON c.contact_id = ec.contact_id
+        FROM contacts c
+        JOIN entity_contacts ec ON c.contact_id = ec.contact_id
         WHERE ec.entity_contact_id = ?
     """
     try:
@@ -168,7 +168,7 @@ def get_entities_for_contact(contact_id: int, entity_type: str = None, conn: sql
         SELECT ec.entity_id, ec.entity_type, ec.entity_contact_id, ec.role_in_entity,
                ec.is_primary, ec.can_receive_documents, ec.notes AS link_notes,
                ec.created_at AS link_created_at, ec.updated_at AS link_updated_at
-        FROM EntityContacts ec
+        FROM entity_contacts ec
         WHERE ec.contact_id = ?
     """
     params = [contact_id]
@@ -193,7 +193,7 @@ def delete_all_contact_links_for_entity(entity_id: str, entity_type: str, conn: 
     Returns True if the operation was successful (even if no rows were deleted).
     """
     cursor = conn.cursor()
-    sql = "DELETE FROM EntityContacts WHERE entity_id = ? AND entity_type = ?"
+    sql = "DELETE FROM entity_contacts WHERE entity_id = ? AND entity_type = ?"
     try:
         cursor.execute(sql, (entity_id, entity_type))
         logger.info(f"Attempted deletion of all contact links for entity {entity_type}:{entity_id}. Rows affected: {cursor.rowcount}")

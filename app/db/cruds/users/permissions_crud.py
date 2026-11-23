@@ -106,7 +106,7 @@ def get_permission_by_key(db: Session, permission_key: str) -> Permission | None
 @_manage_conn
 def list_all_permissions(conn=None) -> list[dict]:
     """Lists all available permissions."""
-    sql_common = "SELECT * FROM Permissions ORDER BY permission_key"
+    sql_common = "SELECT * FROM permissions ORDER BY permission_key"
     sql_sqlite = sql_common
     sql_sa = sqlalchemy_text(sql_common)
 

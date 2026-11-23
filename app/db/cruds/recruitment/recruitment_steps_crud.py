@@ -16,7 +16,7 @@ def add_recruitment_step(step_data: dict) -> str | None:
     try:
         cursor = conn.cursor()
         query = """
-            INSERT INTO RecruitmentSteps (
+            INSERT INTO recruitment_steps (
                 recruitment_step_id, job_opening_id, step_name, step_order, description
             ) VALUES (?, ?, ?, ?, ?)
         """
@@ -45,7 +45,7 @@ def get_recruitment_step_by_id(recruitment_step_id: str) -> dict | None:
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM RecruitmentSteps WHERE recruitment_step_id = ?"
+        query = "SELECT * FROM recruitment_steps WHERE recruitment_step_id = ?"
         cursor.execute(query, (recruitment_step_id,))
         row = cursor.fetchone()
         if row:
@@ -77,7 +77,7 @@ def get_recruitment_steps_for_job_opening(job_opening_id: str, order_by: str = "
             order_by_clause = order_by
 
 
-        query = f"SELECT * FROM RecruitmentSteps WHERE job_opening_id = ? ORDER BY {order_by_clause}"
+        query = f"SELECT * FROM recruitment_steps WHERE job_opening_id = ? ORDER BY {order_by_clause}"
         cursor.execute(query, (job_opening_id,))
         rows = cursor.fetchall()
         for row in rows:
@@ -114,7 +114,7 @@ def update_recruitment_step(recruitment_step_id: str, update_data: dict) -> bool
             print("No valid fields provided for update in update_recruitment_step.")
             return False
 
-        query = f"UPDATE RecruitmentSteps SET {', '.join(update_fields)} WHERE recruitment_step_id = ?"
+        query = f"UPDATE recruitment_steps SET {', '.join(update_fields)} WHERE recruitment_step_id = ?"
         params.append(recruitment_step_id)
 
         cursor.execute(query, tuple(params))
@@ -137,7 +137,7 @@ def delete_recruitment_step(recruitment_step_id: str) -> bool:
     try:
         cursor = conn.cursor()
         # ON DELETE CASCADE in CandidateProgress and Interviews for recruitment_step_id will handle children.
-        query = "DELETE FROM RecruitmentSteps WHERE recruitment_step_id = ?"
+        query = "DELETE FROM recruitment_steps WHERE recruitment_step_id = ?"
         cursor.execute(query, (recruitment_step_id,))
         conn.commit()
         return cursor.rowcount > 0

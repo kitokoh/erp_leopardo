@@ -92,7 +92,7 @@ def add_user(db: Session, username: str, password: str, role_id: int, full_name:
             db_obj.commit()
         else: # sqlite dialect
             sql_sqlite = """
-                INSERT INTO Users (user_id, username, hashed_password, full_name, email, role_id, is_active, created_at, updated_at, is_deleted)
+                INSERT INTO users (user_id, username, hashed_password, full_name, email, role_id, is_active, created_at, updated_at, is_deleted)
                 VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, 0)
             """
             params_sqlite = (user_id_generated, username, final_hashed_password, full_name, email, role_id, now_iso, now_iso)
@@ -125,7 +125,7 @@ def get_user_by_username(db: Session, username: str, logger_passed: logging.Logg
 def get_any_user_by_username(db: Session, username: str, logger_passed: logging.Logger | None = None) -> dict | None:
     """Fetches a user by username, regardless of their is_active or is_deleted status."""
     current_logger = logger_passed if logger_passed else module_logger
-    sql_select_part = "SELECT u.*, r.role_name FROM Users u LEFT JOIN Roles r ON u.role_id = r.role_id"
+    sql_select_part = "SELECT u.*, r.role_name FROM users u LEFT JOIN roles r ON u.role_id = r.role_id"
 
 
     sql_sqlite = f"{sql_select_part} WHERE u.username = ?"
@@ -149,7 +149,7 @@ def get_any_user_by_username(db: Session, username: str, logger_passed: logging.
 
 def get_user_by_id(db: Session, user_id: str, logger_passed: logging.Logger | None = None) -> dict | None:
     current_logger = logger_passed if logger_passed else module_logger
-    sql_select_part = "SELECT u.*, r.role_name FROM Users u JOIN Roles r ON u.role_id = r.role_id"
+    sql_select_part = "SELECT u.*, r.role_name FROM users u JOIN roles r ON u.role_id = r.role_id"
 
     sql_sqlite = f"{sql_select_part} WHERE u.user_id = ?"
     sql_sa = text(f"{sql_select_part} WHERE u.user_id = :user_id")
@@ -168,8 +168,8 @@ def update_user_role(db: Session, user_id: str, new_role_id: int, logger_passed:
     current_logger = logger_passed if logger_passed else module_logger
     now_iso = datetime.utcnow().isoformat() + "Z"
 
-    sql_sqlite = "UPDATE Users SET role_id = ?, updated_at = ? WHERE user_id = ?"
-    sql_sa = text("UPDATE Users SET role_id = :new_role_id, updated_at = :updated_at WHERE user_id = :user_id")
+    sql_sqlite = "UPDATE users SET role_id = ?, updated_at = ? WHERE user_id = ?"
+    sql_sa = text("UPDATE users SET role_id = :new_role_id, updated_at = :updated_at WHERE user_id = :user_id")
 
     params_sa = {"new_role_id": new_role_id, "updated_at": now_iso, "user_id": user_id}
     params_sqlite = (new_role_id, now_iso, user_id)
@@ -193,8 +193,8 @@ def update_user_password(db: Session, user_id: str, new_password: str, logger_pa
     hashed_pw = util_hash_password(new_password, logger_passed=current_logger)
     now_iso = datetime.utcnow().isoformat() + "Z"
 
-    sql_sqlite = "UPDATE Users SET hashed_password = ?, updated_at = ? WHERE user_id = ?"
-    sql_sa = text("UPDATE Users SET hashed_password = :hashed_password, updated_at = :updated_at WHERE user_id = :user_id")
+    sql_sqlite = "UPDATE users SET hashed_password = ?, updated_at = ? WHERE user_id = ?"
+    sql_sa = text("UPDATE users SET hashed_password = :hashed_password, updated_at = :updated_at WHERE user_id = :user_id")
 
     params_sa = {"hashed_password": hashed_pw, "updated_at": now_iso, "user_id": user_id}
     params_sqlite = (hashed_pw, now_iso, user_id)
@@ -218,8 +218,8 @@ def set_user_active_status(db: Session, user_id: str, is_active: bool, logger_pa
     now_iso = datetime.utcnow().isoformat() + "Z"
     status_int = 1 if is_active else 0
 
-    sql_sqlite = "UPDATE Users SET is_active = ?, updated_at = ? WHERE user_id = ?"
-    sql_sa = text("UPDATE Users SET is_active = :is_active, updated_at = :updated_at WHERE user_id = :user_id")
+    sql_sqlite = "UPDATE users SET is_active = ?, updated_at = ? WHERE user_id = ?"
+    sql_sa = text("UPDATE users SET is_active = :is_active, updated_at = :updated_at WHERE user_id = :user_id")
 
     params_sa = {"is_active": status_int, "updated_at": now_iso, "user_id": user_id}
     params_sqlite = (status_int, now_iso, user_id)
@@ -238,8 +238,8 @@ def record_login_time(db: Session, user_id: str, logger_passed: logging.Logger |
     current_logger = logger_passed if logger_passed else module_logger
     now_iso = datetime.utcnow().isoformat() + "Z"
 
-    sql_sqlite = "UPDATE Users SET last_login_at = ? WHERE user_id = ?"
-    sql_sa = text("UPDATE Users SET last_login_at = :last_login_at WHERE user_id = :user_id")
+    sql_sqlite = "UPDATE users SET last_login_at = ? WHERE user_id = ?"
+    sql_sa = text("UPDATE users SET last_login_at = :last_login_at WHERE user_id = :user_id")
 
     params_sa = {"last_login_at": now_iso, "user_id": user_id}
     params_sqlite = (now_iso, user_id)
@@ -257,7 +257,7 @@ def record_login_time(db: Session, user_id: str, logger_passed: logging.Logger |
 def list_users(db: Session, role_id_filter: int = None, status_filter: str = None, include_deleted: bool = False, logger_passed: logging.Logger | None = None) -> list[dict]:
     current_logger = logger_passed if logger_passed else module_logger
 
-    base_sql = "SELECT u.user_id, u.username, u.full_name, u.email, r.role_name, u.is_active, u.created_at, u.last_login_at, u.is_deleted, u.deleted_at FROM Users u JOIN Roles r ON u.role_id = r.role_id"
+    base_sql = "SELECT u.user_id, u.username, u.full_name, u.email, r.role_name, u.is_active, u.created_at, u.last_login_at, u.is_deleted, u.deleted_at FROM users u JOIN roles r ON u.role_id = r.role_id"
     conditions_sqlite = []
     conditions_sa_str = []
     params_sqlite = []
@@ -296,8 +296,8 @@ def _update_user_password_hash_only(db: Session, user_id: str, new_hashed_passwo
     current_logger = logger_passed if logger_passed else module_logger
     now_iso = datetime.utcnow().isoformat() + "Z"
 
-    sql_sqlite = "UPDATE Users SET hashed_password = ?, updated_at = ? WHERE user_id = ?"
-    sql_sa = text("UPDATE Users SET hashed_password = :new_hashed_password, updated_at = :updated_at WHERE user_id = :user_id")
+    sql_sqlite = "UPDATE users SET hashed_password = ?, updated_at = ? WHERE user_id = ?"
+    sql_sa = text("UPDATE users SET hashed_password = :new_hashed_password, updated_at = :updated_at WHERE user_id = :user_id")
 
     params_sa = {"new_hashed_password": new_hashed_password, "updated_at": now_iso, "user_id": user_id}
     params_sqlite = (new_hashed_password, now_iso, user_id)
@@ -358,9 +358,9 @@ def soft_delete_user(db: Session, user_id_to_delete: str, current_user_id: str, 
         return False
 
     now_iso = datetime.utcnow().isoformat() + "Z"
-    sql_update = "UPDATE Users SET is_deleted = 1, deleted_at = :deleted_at, is_active = 0, updated_at = :updated_at WHERE user_id = :user_id"
+    sql_update = "UPDATE users SET is_deleted = 1, deleted_at = :deleted_at, is_active = 0, updated_at = :updated_at WHERE user_id = :user_id"
 
-    sql_sqlite = "UPDATE Users SET is_deleted = 1, deleted_at = ?, is_active = 0, updated_at = ? WHERE user_id = ?"
+    sql_sqlite = "UPDATE users SET is_deleted = 1, deleted_at = ?, is_active = 0, updated_at = ? WHERE user_id = ?"
     sql_sa = text(sql_update)
 
     params_sa = {"deleted_at": now_iso, "updated_at": now_iso, "user_id": user_id_to_delete}
@@ -398,8 +398,8 @@ def set_biometric_auth_status(db: Session, user_id: str, method: str, enabled: b
     enabled_field, template_field = field_map[method]
     current_template_id = template_id if enabled else None
 
-    sql_sqlite = f"UPDATE Users SET {enabled_field} = ?, {template_field} = ?, updated_at = ? WHERE user_id = ?"
-    sql_sa = text(f"UPDATE Users SET {enabled_field} = :{enabled_field}, {template_field} = :{template_field}, updated_at = :updated_at WHERE user_id = :user_id")
+    sql_sqlite = f"UPDATE users SET {enabled_field} = ?, {template_field} = ?, updated_at = ? WHERE user_id = ?"
+    sql_sa = text(f"UPDATE users SET {enabled_field} = :{enabled_field}, {template_field} = :{template_field}, updated_at = :updated_at WHERE user_id = :user_id")
 
     params_sa = {
         enabled_field: enabled_int, template_field: current_template_id,
@@ -427,7 +427,7 @@ def get_biometric_auth_status(db: Session, user_id: str, logger_passed: logging.
     sql_select = """SELECT user_id, is_fingerprint_auth_enabled, fingerprint_template_id,
                            is_face_auth_enabled, face_template_id,
                            is_voice_auth_enabled, voice_profile_id
-                    FROM Users"""
+                    FROM users"""
 
     sql_sqlite = f"{sql_select} WHERE user_id = ?"
     sql_sa = text(f"{sql_select} WHERE user_id = :user_id")
@@ -467,7 +467,7 @@ def activate_and_update_user_details(
     hashed_new_password = util_hash_password(password, logger_passed=current_logger)
 
     sql_sqlite = """
-        UPDATE Users
+        UPDATE users
         SET role_id = ?,
             hashed_password = ?,
             full_name = ?,
@@ -479,7 +479,7 @@ def activate_and_update_user_details(
         WHERE user_id = ?
     """
     sql_sa = text("""
-        UPDATE Users
+        UPDATE users
         SET role_id = :role_id,
             hashed_password = :hashed_password,
             full_name = :full_name,
@@ -521,7 +521,7 @@ def activate_and_update_user_details(
 
 def get_user_by_email(db: Session, email: str, logger_passed: logging.Logger | None = None) -> dict | None:
     current_logger = logger_passed if logger_passed else module_logger
-    sql_select_part = "SELECT u.*, r.role_name FROM Users u JOIN Roles r ON u.role_id = r.role_id"
+    sql_select_part = "SELECT u.*, r.role_name FROM users u JOIN roles r ON u.role_id = r.role_id"
 
     sql_sqlite = f"{sql_select_part} WHERE u.email = ? AND (u.is_deleted = 0 OR u.is_deleted IS NULL)"
     sql_sa = text(f"{sql_select_part} WHERE u.email = :email AND (u.is_deleted = 0 OR u.is_deleted IS NULL)")
@@ -545,7 +545,7 @@ def is_users_table_empty(db: Session, logger_passed: logging.Logger | None = Non
     Checks if the Users table is empty.
     """
     current_logger = logger_passed if logger_passed else module_logger
-    sql_sqlite = "SELECT 1 FROM Users LIMIT 1"
+    sql_sqlite = "SELECT 1 FROM users LIMIT 1"
     sql_sa = text(sql_sqlite)
 
     db_obj, dialect = _get_cursor_and_dialect(db)

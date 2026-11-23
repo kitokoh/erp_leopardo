@@ -9,7 +9,7 @@ from ..generic_crud import _manage_conn
 def get_contacts_for_client(client_id: str, limit: int = None, offset: int = 0, conn: sqlite3.Connection = None) -> list[dict]:
     cursor=conn.cursor()
     sql = """SELECT c.*, cc.is_primary_for_client, cc.can_receive_documents
-             FROM Contacts c JOIN ClientContacts cc ON c.contact_id = cc.contact_id WHERE cc.client_id = ?"""
+             FROM contacts c JOIN client_contacts cc ON c.contact_id = cc.contact_id WHERE cc.client_id = ?"""
     params = [client_id]
     if limit is not None:
         sql += " LIMIT ? OFFSET ?"
@@ -25,7 +25,7 @@ def get_contacts_for_client(client_id: str, limit: int = None, offset: int = 0, 
 def add_contact(data: dict, conn: sqlite3.Connection = None) -> int | None:
     cursor=conn.cursor(); now=datetime.utcnow().isoformat()+"Z"
     name=data.get('displayName', data.get('name')) # Use displayName if name is not present
-    sql="""INSERT INTO Contacts
+    sql="""INSERT INTO contacts
              (name, email, phone, position, company_name, notes,
               givenName, familyName, displayName, phone_type, email_type,
               address_formattedValue, address_streetAddress, address_city,
@@ -53,7 +53,7 @@ def add_contact(data: dict, conn: sqlite3.Connection = None) -> int | None:
 def get_contact_by_id(id: int, conn: sqlite3.Connection = None) -> dict | None:
     cursor=conn.cursor()
     try:
-        cursor.execute("SELECT * FROM Contacts WHERE contact_id = ?",(id,))
+        cursor.execute("SELECT * FROM contacts WHERE contact_id = ?",(id,))
         row=cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -65,7 +65,7 @@ def get_contact_by_email(email: str, conn: sqlite3.Connection = None) -> dict | 
     if not email: return None
     cursor=conn.cursor()
     try:
-        cursor.execute("SELECT * FROM Contacts WHERE email = ?",(email,))
+        cursor.execute("SELECT * FROM contacts WHERE email = ?",(email,))
         row=cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -74,7 +74,7 @@ def get_contact_by_email(email: str, conn: sqlite3.Connection = None) -> dict | 
 
 @_manage_conn
 def get_all_contacts(filters: dict = None, conn: sqlite3.Connection = None) -> list[dict]:
-    cursor=conn.cursor(); sql="SELECT * FROM Contacts"; params=[]; clauses=[]
+    cursor=conn.cursor(); sql="SELECT * FROM contacts"; params=[]; clauses=[]
     if filters:
         if 'company_name' in filters:
             clauses.append("company_name LIKE ?") # Use LIKE for partial match
@@ -115,7 +115,7 @@ def update_contact(id: int, data: dict, conn: sqlite3.Connection = None) -> bool
 
 
     set_c=[f"{k}=?" for k in to_set.keys()]; params_list=list(to_set.values()); params_list.append(id)
-    sql=f"UPDATE Contacts SET {', '.join(set_c)} WHERE contact_id = ?"
+    sql=f"UPDATE contacts SET {', '.join(set_c)} WHERE contact_id = ?"
     try:
         cursor.execute(sql,params_list)
         return cursor.rowcount > 0
@@ -127,7 +127,7 @@ def update_contact(id: int, data: dict, conn: sqlite3.Connection = None) -> bool
 def delete_contact(id: int, conn: sqlite3.Connection = None) -> bool:
     cursor=conn.cursor()
     try:
-        cursor.execute("DELETE FROM Contacts WHERE contact_id = ?",(id,))
+        cursor.execute("DELETE FROM contacts WHERE contact_id = ?",(id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logging.error(f"Error deleting contact {id}: {e}")
@@ -202,7 +202,7 @@ def link_contact_to_client(client_id: str, contact_id: int, is_primary: bool = F
     else:
         # Link does not exist, proceed with insertion
         logging.info(f"No existing link found for client {client_id} and contact {contact_id}. Creating new link.")
-        sql = "INSERT INTO ClientContacts (client_id, contact_id, is_primary_for_client, can_receive_documents, added_by_user_id) VALUES (?,?,?,?,?)"
+        sql = "INSERT INTO client_contacts (client_id, contact_id, is_primary_for_client, can_receive_documents, added_by_user_id) VALUES (?,?,?,?,?)"
         try:
             is_primary_int = 1 if is_primary else 0
             can_receive_documents_int = 1 if can_receive_documents else 0
@@ -217,7 +217,7 @@ def link_contact_to_client(client_id: str, contact_id: int, is_primary: bool = F
 @_manage_conn
 def unlink_contact_from_client(client_id: str, contact_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor=conn.cursor()
-    sql="DELETE FROM ClientContacts WHERE client_id = ? AND contact_id = ?"
+    sql="DELETE FROM client_contacts WHERE client_id = ? AND contact_id = ?"
     try:
         cursor.execute(sql,(client_id,contact_id))
         return cursor.rowcount > 0
@@ -229,7 +229,7 @@ def unlink_contact_from_client(client_id: str, contact_id: int, conn: sqlite3.Co
 def get_contacts_for_client_count(client_id: str, conn: sqlite3.Connection = None) -> int:
     cursor=conn.cursor()
     try:
-        cursor.execute("SELECT COUNT(contact_id) FROM ClientContacts WHERE client_id = ?",(client_id,))
+        cursor.execute("SELECT COUNT(contact_id) FROM client_contacts WHERE client_id = ?",(client_id,))
         row=cursor.fetchone()
         return row[0] if row else 0
     except sqlite3.Error as e:
@@ -240,8 +240,8 @@ def get_contacts_for_client_count(client_id: str, conn: sqlite3.Connection = Non
 def get_clients_for_contact(contact_id: int, conn: sqlite3.Connection = None) -> list[dict]:
     cursor=conn.cursor()
     sql="""SELECT cl.*, cc.is_primary_for_client, cc.can_receive_documents, cc.client_contact_id
-             FROM Clients cl
-             JOIN ClientContacts cc ON cl.client_id = cc.client_id
+             FROM clients cl
+             JOIN client_contacts cc ON cl.client_id = cc.client_id
              WHERE cc.contact_id = ?"""
     try:
         cursor.execute(sql,(contact_id,))
@@ -253,7 +253,7 @@ def get_clients_for_contact(contact_id: int, conn: sqlite3.Connection = None) ->
 @_manage_conn
 def get_specific_client_contact_link_details(client_id: str, contact_id: int, conn: sqlite3.Connection = None) -> dict | None:
     cursor=conn.cursor()
-    sql="SELECT client_contact_id, is_primary_for_client, can_receive_documents FROM ClientContacts WHERE client_id = ? AND contact_id = ?"
+    sql="SELECT client_contact_id, is_primary_for_client, can_receive_documents FROM client_contacts WHERE client_id = ? AND contact_id = ?"
     try:
         cursor.execute(sql,(client_id,contact_id))
         row=cursor.fetchone()
@@ -278,7 +278,7 @@ def update_client_contact_link(client_contact_id: int, details: dict, conn: sqli
     if not set_c: return False # Should not happen based on initial check
 
     params.append(client_contact_id)
-    sql=f"UPDATE ClientContacts SET {', '.join(set_c)} WHERE client_contact_id = ?"
+    sql=f"UPDATE client_contacts SET {', '.join(set_c)} WHERE client_contact_id = ?"
     try:
         cursor.execute(sql,params)
         return cursor.rowcount > 0
@@ -290,7 +290,7 @@ def update_client_contact_link(client_contact_id: int, details: dict, conn: sqli
 def clear_primary_contact_for_client(client_id: str, except_contact_id: int = None, conn: sqlite3.Connection = None) -> bool:
     """Sets is_primary_for_client to False for all contacts of a client, with an optional exception."""
     cursor = conn.cursor()
-    sql = "UPDATE ClientContacts SET is_primary_for_client = 0 WHERE client_id = ?"
+    sql = "UPDATE client_contacts SET is_primary_for_client = 0 WHERE client_id = ?"
     params = [client_id]
     if except_contact_id is not None:
         sql += " AND contact_id != ?"

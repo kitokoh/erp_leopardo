@@ -11,7 +11,7 @@ def assign_forwarder_to_client(client_id: str, forwarder_id: str, task_descripti
         cursor = conn.cursor()
         now = datetime.utcnow().isoformat() + "Z"
         sql = """
-            INSERT INTO Client_FreightForwarders (client_id, forwarder_id, task_description, cost_estimate, assigned_at)
+            INSERT INTO client__freight_forwarders (client_id, forwarder_id, task_description, cost_estimate, assigned_at)
             VALUES (?, ?, ?, ?, ?)
         """
         params = (client_id, forwarder_id, task_description, cost_estimate, now)
@@ -36,8 +36,8 @@ def get_assigned_forwarders_for_client(client_id: str) -> list[dict]:
         cursor = conn.cursor()
         sql = """
             SELECT cff.*, ff.name as forwarder_name, ff.contact_person, ff.phone, ff.email
-            FROM Client_FreightForwarders cff
-            JOIN FreightForwarders ff ON cff.forwarder_id = ff.forwarder_id
+            FROM client__freight_forwarders cff
+            JOIN freight_forwarders ff ON cff.forwarder_id = ff.forwarder_id
             WHERE cff.client_id = ?
             ORDER BY ff.name
         """
@@ -56,7 +56,7 @@ def unassign_forwarder_from_client(client_forwarder_id: int) -> bool:
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM Client_FreightForwarders WHERE client_forwarder_id = ?", (client_forwarder_id,))
+        cursor.execute("DELETE FROM client__freight_forwarders WHERE client_forwarder_id = ?", (client_forwarder_id,))
         conn.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:

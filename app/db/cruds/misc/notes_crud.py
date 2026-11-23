@@ -12,7 +12,7 @@ from ..generic_crud import _manage_conn
 def add_default_document_note(document_type: str, language_code: str, note_content: str, conn: sqlite3.Connection = None) -> int | None:
     """Adds a new default document note."""
     sql = """
-        INSERT INTO DefaultDocumentNotes (document_type, language_code, note_content, updated_at)
+        INSERT INTO default_document_notes (document_type, language_code, note_content, updated_at)
         VALUES (?, ?, ?, ?)
     """
     try:
@@ -36,7 +36,7 @@ def add_default_document_note(document_type: str, language_code: str, note_conte
 @_manage_conn
 def get_default_document_note(document_type: str, language_code: str, conn: sqlite3.Connection = None) -> dict | None:
     """Retrieves a specific default document note by document type and language code."""
-    sql = "SELECT * FROM DefaultDocumentNotes WHERE document_type = ? AND language_code = ?"
+    sql = "SELECT * FROM default_document_notes WHERE document_type = ? AND language_code = ?"
     try:
         cursor = conn.cursor()
         cursor.execute(sql, (document_type, language_code))
@@ -70,7 +70,7 @@ def update_default_document_note(note_id: int, note_content: str = None, documen
     params.append(datetime.utcnow().isoformat())
     params.append(note_id)
 
-    sql = f"UPDATE DefaultDocumentNotes SET {', '.join(fields_to_update)} WHERE id = ?"
+    sql = f"UPDATE default_document_notes SET {', '.join(fields_to_update)} WHERE id = ?"
     try:
         cursor = conn.cursor()
         cursor.execute(sql, tuple(params))
@@ -93,7 +93,7 @@ def update_default_document_note(note_id: int, note_content: str = None, documen
 @_manage_conn
 def delete_default_document_note(note_id: int, conn: sqlite3.Connection = None) -> bool:
     """Deletes a default document note by its ID."""
-    sql = "DELETE FROM DefaultDocumentNotes WHERE id = ?"
+    sql = "DELETE FROM default_document_notes WHERE id = ?"
     try:
         cursor = conn.cursor()
         cursor.execute(sql, (note_id,))
@@ -111,7 +111,7 @@ def delete_default_document_note(note_id: int, conn: sqlite3.Connection = None) 
 @_manage_conn
 def list_default_document_notes(conn: sqlite3.Connection = None) -> list[dict]:
     """Lists all default document notes."""
-    sql = "SELECT * FROM DefaultDocumentNotes ORDER BY document_type, language_code"
+    sql = "SELECT * FROM default_document_notes ORDER BY document_type, language_code"
     try:
         cursor = conn.cursor()
         cursor.execute(sql)
@@ -127,7 +127,7 @@ def list_default_document_notes(conn: sqlite3.Connection = None) -> list[dict]:
 def add_commande_document_note(commande_document_id: str, note_content: str, language_code: str, conn: sqlite3.Connection = None) -> int | None:
     """Adds a new commande-specific document note."""
     sql = """
-        INSERT INTO CommandeDocumentNotes (commande_document_id, note_content, language_code, updated_at)
+        INSERT INTO commande_document_notes (commande_document_id, note_content, language_code, updated_at)
         VALUES (?, ?, ?, ?)
     """
     try:
@@ -151,7 +151,7 @@ def add_commande_document_note(commande_document_id: str, note_content: str, lan
 @_manage_conn
 def get_commande_document_note(commande_document_id: str, conn: sqlite3.Connection = None) -> dict | None:
     """Retrieves a specific commande document note by commande_document_id."""
-    sql = "SELECT * FROM CommandeDocumentNotes WHERE commande_document_id = ?"
+    sql = "SELECT * FROM commande_document_notes WHERE commande_document_id = ?"
     try:
         cursor = conn.cursor()
         cursor.execute(sql, (commande_document_id,))
@@ -198,7 +198,7 @@ def update_commande_document_note(note_id: int = None, commande_document_id: str
     params.append(datetime.utcnow().isoformat())
     params.append(identifier_value)
 
-    sql = f"UPDATE CommandeDocumentNotes SET {', '.join(fields_to_update)} WHERE {identifier_field} = ?"
+    sql = f"UPDATE commande_document_notes SET {', '.join(fields_to_update)} WHERE {identifier_field} = ?"
     try:
         cursor = conn.cursor()
         cursor.execute(sql, tuple(params))
@@ -231,7 +231,7 @@ def upsert_commande_document_note(commande_document_id: str, note_content: str, 
     if existing_note:
         # Update existing note
         sql_update = """
-            UPDATE CommandeDocumentNotes
+            UPDATE commande_document_notes
             SET note_content = ?, language_code = ?, updated_at = ?
             WHERE commande_document_id = ?
         """
@@ -261,7 +261,7 @@ def delete_commande_document_note(note_id: int = None, commande_document_id: str
     identifier_field = "id" if note_id is not None else "commande_document_id"
     identifier_value = note_id if note_id is not None else commande_document_id
 
-    sql = f"DELETE FROM CommandeDocumentNotes WHERE {identifier_field} = ?"
+    sql = f"DELETE FROM commande_document_notes WHERE {identifier_field} = ?"
     try:
         cursor = conn.cursor()
         cursor.execute(sql, (identifier_value,))
@@ -289,8 +289,8 @@ def list_commande_document_notes_for_commande(commande_id: str, conn: sqlite3.Co
     # We need to find ClientDocuments that belong to the given 'commande_id'.
     sql = """
         SELECT cdn.*
-        FROM CommandeDocumentNotes cdn
-        JOIN ClientDocuments cd ON cdn.commande_document_id = cd.document_id
+        FROM commande_document_notes cdn
+        JOIN client_documents cd ON cdn.commande_document_id = cd.document_id
         WHERE cd.commande_id = ?
         ORDER BY cdn.created_at DESC
     """
@@ -298,8 +298,8 @@ def list_commande_document_notes_for_commande(commande_id: str, conn: sqlite3.Co
     # Alternative: If `order_identifier` in ClientDocuments is the commande_id/reference:
     # sql = """
     #     SELECT cdn.*
-    #     FROM CommandeDocumentNotes cdn
-    #     JOIN ClientDocuments cd ON cdn.commande_document_id = cd.document_id
+    #     FROM commande_document_notes cdn
+    #     JOIN client_documents cd ON cdn.commande_document_id = cd.document_id
     #     WHERE cd.order_identifier = ?  -- Assuming order_identifier is the link to the commande
     #     ORDER BY cdn.created_at DESC
     # """

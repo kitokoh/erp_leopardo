@@ -34,7 +34,7 @@ def add_asset(asset_data: dict, conn: sqlite3.Connection = None) -> str | None:
 
     columns = ', '.join(asset.keys())
     placeholders = ', '.join('?' for _ in asset)
-    sql = f"INSERT INTO CompanyAssets ({columns}) VALUES ({placeholders})"
+    sql = f"INSERT INTO company_assets ({columns}) VALUES ({placeholders})"
 
     try:
         cursor = conn.cursor()
@@ -47,7 +47,7 @@ def add_asset(asset_data: dict, conn: sqlite3.Connection = None) -> str | None:
 @_manage_conn
 def get_asset_by_id(asset_id: str, include_deleted: bool = False, conn: sqlite3.Connection = None) -> dict | None:
     """Fetches an asset by its ID."""
-    query = "SELECT * FROM CompanyAssets WHERE asset_id = ?"
+    query = "SELECT * FROM company_assets WHERE asset_id = ?"
     params = [asset_id]
     if not include_deleted:
         query += " AND is_deleted = 0"
@@ -60,7 +60,7 @@ def get_asset_by_id(asset_id: str, include_deleted: bool = False, conn: sqlite3.
 @_manage_conn
 def get_all_assets(filters: dict = None, limit: int = None, offset: int = 0, include_deleted: bool = False, conn: sqlite3.Connection = None) -> list[dict]:
     """Fetches assets with optional filtering, pagination, and soft delete handling."""
-    base_query = "SELECT * FROM CompanyAssets"
+    base_query = "SELECT * FROM company_assets"
     conditions = []
     params = []
 
@@ -112,7 +112,7 @@ def update_asset(asset_id: str, data: dict, conn: sqlite3.Connection = None) -> 
     set_clauses = [f"{k} = ?" for k in to_set.keys()]
     params_list = list(to_set.values())
     params_list.append(asset_id)
-    sql = f"UPDATE CompanyAssets SET {', '.join(set_clauses)} WHERE asset_id = ?"
+    sql = f"UPDATE company_assets SET {', '.join(set_clauses)} WHERE asset_id = ?"
 
     try:
         cursor = conn.cursor()

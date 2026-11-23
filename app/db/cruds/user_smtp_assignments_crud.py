@@ -22,13 +22,13 @@ def assign_smtp_to_user(user_id: str, smtp_config_id: int, is_default_for_user: 
         if is_default_for_user:
             # Ensure no other config is default for this user
             cursor.execute("""
-                UPDATE UserSmtpAssignments
+                UPDATE user_smtp_assignments
                 SET is_default_for_user = FALSE
                 WHERE user_id = ? AND is_default_for_user = TRUE
             """, (user_id,))
 
         sql = """
-            INSERT INTO UserSmtpAssignments (
+            INSERT INTO user_smtp_assignments (
                 assignment_id, user_id, smtp_config_id, is_default_for_user
             ) VALUES (?, ?, ?, ?)
         """
@@ -51,7 +51,7 @@ def unassign_smtp_from_user(assignment_id: str, conn=None) -> bool:
     """Unassigns an SMTP configuration from a user using the assignment_id."""
     try:
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM UserSmtpAssignments WHERE assignment_id = ?", (assignment_id,))
+        cursor.execute("DELETE FROM user_smtp_assignments WHERE assignment_id = ?", (assignment_id,))
         # conn.commit() handled by _manage_conn
         deleted_rows = cursor.rowcount
         if deleted_rows > 0:
@@ -93,8 +93,8 @@ def get_user_smtp_assignments(user_id: str, conn=None) -> list[dict]:
                 sc.sender_email_address,
                 sc.sender_display_name,
                 sc.is_default AS is_global_default
-            FROM UserSmtpAssignments usa
-            JOIN SmtpConfigs sc ON usa.smtp_config_id = sc.smtp_config_id
+            FROM user_smtp_assignments usa
+            JOIN smtp_configs sc ON usa.smtp_config_id = sc.smtp_config_id
             WHERE usa.user_id = ?
             ORDER BY sc.config_name
         """
@@ -132,8 +132,8 @@ def get_default_smtp_for_user(user_id: str, conn=None) -> dict | None:
                 sc.sender_email_address,
                 sc.sender_display_name,
                 sc.is_default AS is_global_default
-            FROM UserSmtpAssignments usa
-            JOIN SmtpConfigs sc ON usa.smtp_config_id = sc.smtp_config_id
+            FROM user_smtp_assignments usa
+            JOIN smtp_configs sc ON usa.smtp_config_id = sc.smtp_config_id
             WHERE usa.user_id = ? AND usa.is_default_for_user = TRUE
             LIMIT 1
         """
@@ -156,14 +156,14 @@ def set_default_smtp_for_user(user_id: str, assignment_id: str, conn=None) -> bo
         cursor = conn.cursor()
         # Unset current default for the user
         cursor.execute("""
-            UPDATE UserSmtpAssignments
+            UPDATE user_smtp_assignments
             SET is_default_for_user = FALSE
             WHERE user_id = ? AND is_default_for_user = TRUE
         """, (user_id,))
 
         # Set new default for the user
         cursor.execute("""
-            UPDATE UserSmtpAssignments
+            UPDATE user_smtp_assignments
             SET is_default_for_user = TRUE
             WHERE user_id = ? AND assignment_id = ?
         """, (user_id, assignment_id))
@@ -191,14 +191,14 @@ def update_user_smtp_assignment_default_status(assignment_id: str, is_default: b
         if is_default:
             # First, unset any other default for this user
             cursor.execute("""
-                UPDATE UserSmtpAssignments
+                UPDATE user_smtp_assignments
                 SET is_default_for_user = FALSE
                 WHERE user_id = ? AND assignment_id != ? AND is_default_for_user = TRUE
             """, (user_id, assignment_id))
 
         # Update the target assignment
         cursor.execute("""
-            UPDATE UserSmtpAssignments
+            UPDATE user_smtp_assignments
             SET is_default_for_user = ?
             WHERE assignment_id = ? AND user_id = ?
         """, (is_default, assignment_id, user_id))
@@ -223,7 +223,7 @@ def get_assignment_by_user_and_config(user_id: str, smtp_config_id: int, conn=No
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        sql = "SELECT * FROM UserSmtpAssignments WHERE user_id = ? AND smtp_config_id = ?"
+        sql = "SELECT * FROM user_smtp_assignments WHERE user_id = ? AND smtp_config_id = ?"
         cursor.execute(sql, (user_id, smtp_config_id))
         row = cursor.fetchone()
         return dict(row) if row else None

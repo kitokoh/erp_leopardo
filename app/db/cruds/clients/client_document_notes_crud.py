@@ -8,7 +8,7 @@ def get_client_document_notes(client_id: str, document_type: str = None, languag
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        sql = "SELECT * FROM ClientDocumentNotes WHERE client_id = ?"
+        sql = "SELECT * FROM client_document_notes WHERE client_id = ?"
         params = (client_id,)
 
         if document_type:
@@ -37,7 +37,7 @@ def get_client_document_note_by_id(note_id: int) -> dict | None:
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("SELECT * FROM ClientDocumentNotes WHERE note_id = ?", (note_id,))
+        cursor.execute("SELECT * FROM client_document_notes WHERE note_id = ?", (note_id,))
         row = cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -54,7 +54,7 @@ def add_client_document_note(data: dict) -> int | None:
         cursor = conn.cursor()
         now = datetime.utcnow().isoformat() + "Z"
         sql = """
-            INSERT INTO ClientDocumentNotes (client_id, document_type, language_code, note_content, is_active, created_at, updated_at)
+            INSERT INTO client_document_notes (client_id, document_type, language_code, note_content, is_active, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """
         params = (
@@ -90,7 +90,7 @@ def update_client_document_note(note_id: int, data: dict) -> bool:
         if not fields_to_update:
             return False
 
-        sql = f"UPDATE ClientDocumentNotes SET {', '.join(fields_to_update)} WHERE note_id = ?"
+        sql = f"UPDATE client_document_notes SET {', '.join(fields_to_update)} WHERE note_id = ?"
         params.append(note_id)
         cursor.execute(sql, tuple(params))
         conn.commit()
@@ -107,7 +107,7 @@ def delete_client_document_note(note_id: int) -> bool:
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM ClientDocumentNotes WHERE note_id = ?", (note_id,))
+        cursor.execute("DELETE FROM client_document_notes WHERE note_id = ?", (note_id,))
         conn.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:

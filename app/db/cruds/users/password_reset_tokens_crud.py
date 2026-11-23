@@ -15,15 +15,15 @@ def create_reset_token(conn, user_id: str, token_hash: str, expires_at: datetime
     Deletes any previous, unused tokens for the same user to ensure only one is active.
     Conn can be SQLAlchemy Session/Engine/Connection or sqlite3.Connection.
     """
-    delete_sql_sqlite = "DELETE FROM PasswordResetTokens WHERE user_id = ? AND used_at IS NULL"
-    delete_sql_sa = text("DELETE FROM PasswordResetTokens WHERE user_id = :user_id AND used_at IS NULL")
+    delete_sql_sqlite = "DELETE FROM password_reset_tokens WHERE user_id = ? AND used_at IS NULL"
+    delete_sql_sa = text("DELETE FROM password_reset_tokens WHERE user_id = :user_id AND used_at IS NULL")
 
     insert_sql_sqlite = """
-        INSERT INTO PasswordResetTokens (user_id, token_hash, expires_at, created_at)
+        INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
         VALUES (?, ?, ?, ?)
     """
     insert_sql_sa = text("""
-        INSERT INTO PasswordResetTokens (user_id, token_hash, expires_at, created_at)
+        INSERT INTO password_reset_tokens (user_id, token_hash, expires_at, created_at)
         VALUES (:user_id, :token_hash, :expires_at, :created_at)
     """)
     created_at_iso = datetime.now(timezone.utc).isoformat()
@@ -68,11 +68,11 @@ def get_reset_token_by_hash(conn, token_hash: str) -> dict | None:
     """
     now_utc_iso = datetime.now(timezone.utc).isoformat()
     sql_sqlite = """
-        SELECT * FROM PasswordResetTokens
+        SELECT * FROM password_reset_tokens
         WHERE token_hash = ? AND expires_at > ? AND used_at IS NULL
     """
     sql_sa = text("""
-        SELECT * FROM PasswordResetTokens
+        SELECT * FROM password_reset_tokens
         WHERE token_hash = :token_hash AND expires_at > :now_utc_iso AND used_at IS NULL
     """)
     params = {"token_hash": token_hash, "now_utc_iso": now_utc_iso}
@@ -111,8 +111,8 @@ def mark_token_as_used(conn, token_hash: str) -> bool:
     Conn can be SQLAlchemy Session/Engine/Connection or sqlite3.Connection.
     """
     used_at_iso = datetime.now(timezone.utc).isoformat()
-    sql_sqlite = "UPDATE PasswordResetTokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL"
-    sql_sa = text("UPDATE PasswordResetTokens SET used_at = :used_at WHERE token_hash = :token_hash AND used_at IS NULL")
+    sql_sqlite = "UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL"
+    sql_sa = text("UPDATE password_reset_tokens SET used_at = :used_at WHERE token_hash = :token_hash AND used_at IS NULL")
 
     params = {"used_at": used_at_iso, "token_hash": token_hash}
     params_sqlite = (used_at_iso, token_hash)
@@ -148,8 +148,8 @@ def delete_all_tokens_for_user(conn, user_id: str) -> int:
     Deletes all password reset tokens for a given user.
     Conn can be SQLAlchemy Session/Engine/Connection or sqlite3.Connection.
     """
-    sql_sqlite = "DELETE FROM PasswordResetTokens WHERE user_id = ?"
-    sql_sa = text("DELETE FROM PasswordResetTokens WHERE user_id = :user_id")
+    sql_sqlite = "DELETE FROM password_reset_tokens WHERE user_id = ?"
+    sql_sa = text("DELETE FROM password_reset_tokens WHERE user_id = :user_id")
     params = {"user_id": user_id}
     deleted_count = 0
 
@@ -181,8 +181,8 @@ def cleanup_expired_or_used_tokens(conn) -> int:
     Conn can be SQLAlchemy Session/Engine/Connection or sqlite3.Connection.
     """
     now_utc_iso = datetime.now(timezone.utc).isoformat()
-    sql_sqlite = "DELETE FROM PasswordResetTokens WHERE expires_at <= ? OR used_at IS NOT NULL"
-    sql_sa = text("DELETE FROM PasswordResetTokens WHERE expires_at <= :now OR used_at IS NOT NULL")
+    sql_sqlite = "DELETE FROM password_reset_tokens WHERE expires_at <= ? OR used_at IS NOT NULL"
+    sql_sa = text("DELETE FROM password_reset_tokens WHERE expires_at <= :now OR used_at IS NOT NULL")
     params = {"now": now_utc_iso}
     deleted_count = 0
 

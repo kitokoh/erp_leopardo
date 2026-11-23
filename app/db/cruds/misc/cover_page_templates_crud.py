@@ -13,7 +13,7 @@ def add_cover_page_template(data: dict, conn: sqlite3.Connection = None) -> str 
     if isinstance(style_str, dict): # Ensure it's a JSON string
         style_str = json.dumps(style_str)
 
-    sql="""INSERT INTO CoverPageTemplates
+    sql="""INSERT INTO cover_page_templates
              (template_id, template_name, description, default_title, default_subtitle,
               default_author, style_config_json, is_default_template, created_at,
               updated_at, created_by_user_id)
@@ -32,7 +32,7 @@ def add_cover_page_template(data: dict, conn: sqlite3.Connection = None) -> str 
 def get_cover_page_template_by_name(name: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor=conn.cursor()
     try:
-        cursor.execute("SELECT * FROM CoverPageTemplates WHERE template_name = ?",(name,))
+        cursor.execute("SELECT * FROM cover_page_templates WHERE template_name = ?",(name,))
         row=cursor.fetchone()
         if row:
             data = dict(row)
@@ -53,7 +53,7 @@ def get_cover_page_template_by_name(name: str, conn: sqlite3.Connection = None) 
 def get_cover_page_template_by_id(template_id: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
     try:
-        cursor.execute("SELECT * FROM CoverPageTemplates WHERE template_id = ?", (template_id,))
+        cursor.execute("SELECT * FROM cover_page_templates WHERE template_id = ?", (template_id,))
         row = cursor.fetchone()
         if row:
             data = dict(row)
@@ -70,7 +70,7 @@ def get_cover_page_template_by_id(template_id: str, conn: sqlite3.Connection = N
 
 @_manage_conn
 def get_all_cover_page_templates(is_default: bool = None, limit: int = 100, offset: int = 0, conn: sqlite3.Connection = None) -> list[dict]:
-    cursor = conn.cursor(); sql = "SELECT * FROM CoverPageTemplates"; params = []
+    cursor = conn.cursor(); sql = "SELECT * FROM cover_page_templates"; params = []
     if is_default is not None:
         sql += " WHERE is_default_template = ?"
         params.append(1 if is_default else 0)
@@ -114,7 +114,7 @@ def update_cover_page_template(template_id: str, data: dict, conn: sqlite3.Conne
     sql_params=list(to_set.values())
     sql_params.append(template_id)
 
-    sql=f"UPDATE CoverPageTemplates SET {', '.join(set_c)} WHERE template_id = ?"
+    sql=f"UPDATE cover_page_templates SET {', '.join(set_c)} WHERE template_id = ?"
     try:
         cursor.execute(sql,sql_params)
         return cursor.rowcount > 0
@@ -126,7 +126,7 @@ def update_cover_page_template(template_id: str, data: dict, conn: sqlite3.Conne
 def delete_cover_page_template(template_id: str, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM CoverPageTemplates WHERE template_id = ?", (template_id,))
+        cursor.execute("DELETE FROM cover_page_templates WHERE template_id = ?", (template_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logging.error(f"Failed to delete cover page template {template_id}: {e}")

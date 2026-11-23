@@ -28,7 +28,7 @@ def add_commande(data: dict, conn = None) -> str | None: # conn is Session
             return None
 
     sql_query = text("""
-        INSERT INTO Commandes (
+        INSERT INTO commandes (
             commande_id, client_id, project_id, commande_reference, commande_date,
             status_commande_id, description_commande, notes, is_default,
             total_ht, total_ttc, currency,
@@ -85,11 +85,11 @@ def get_commande_by_id(commande_id: str, conn = None) -> dict | None: # conn is 
             s.status_name AS status_commande_name,
             s.color_hex AS status_commande_color,
             u.username AS created_by_username
-        FROM Commandes cmd
-        JOIN Clients c ON cmd.client_id = c.client_id
-        LEFT JOIN Projects p ON cmd.project_id = p.project_id
-        JOIN StatusSettings s ON cmd.status_commande_id = s.status_id
-        LEFT JOIN Users u ON cmd.created_by_user_id = u.user_id
+        FROM commandes cmd
+        JOIN clients c ON cmd.client_id = c.client_id
+        LEFT JOIN projects p ON cmd.project_id = p.project_id
+        JOIN status_settings s ON cmd.status_commande_id = s.status_id
+        LEFT JOIN users u ON cmd.created_by_user_id = u.user_id
         WHERE cmd.commande_id = :commande_id
     """)
     try:
@@ -117,10 +117,10 @@ def get_commandes_for_client(client_id: str, filters: dict = None, conn = None, 
             s.status_name AS status_commande_name,
             s.color_hex AS status_commande_color,
             u.username AS created_by_username
-        FROM Commandes cmd
-        LEFT JOIN Projects p ON cmd.project_id = p.project_id
-        JOIN StatusSettings s ON cmd.status_commande_id = s.status_id
-        LEFT JOIN Users u ON cmd.created_by_user_id = u.user_id
+        FROM commandes cmd
+        LEFT JOIN projects p ON cmd.project_id = p.project_id
+        JOIN status_settings s ON cmd.status_commande_id = s.status_id
+        LEFT JOIN users u ON cmd.created_by_user_id = u.user_id
         WHERE cmd.client_id = :client_id
     """
 
@@ -178,7 +178,7 @@ def update_commande(commande_id: str, data: dict, conn = None) -> bool: # conn i
 
     set_clauses = [f"{field} = :{field}" for field in fields_to_update if field != 'commande_id_where']
 
-    sql_query_str = f"UPDATE Commandes SET {', '.join(set_clauses)} WHERE commande_id = :commande_id_where"
+    sql_query_str = f"UPDATE commandes SET {', '.join(set_clauses)} WHERE commande_id = :commande_id_where"
     sql_query = text(sql_query_str)
 
     try:
@@ -202,7 +202,7 @@ def delete_commande(commande_id: str, conn = None) -> bool: # conn is Session
     Associated CommandeItems are NOT deleted.
     """
     now_utc_iso = datetime.now(timezone.utc).isoformat()
-    sql_query = text("UPDATE Commandes SET deleted_at = :deleted_at WHERE commande_id = :commande_id")
+    sql_query = text("UPDATE commandes SET deleted_at = :deleted_at WHERE commande_id = :commande_id")
     params_dict = {"deleted_at": now_utc_iso, "commande_id": commande_id}
     try:
         if _is_sqlalchemy_obj(conn):
@@ -245,7 +245,7 @@ def add_commande_item(data: dict, conn = None) -> str | None: # conn is Session
     total_item_ttc = total_item_ht * (1 + vat_rate)
 
     sql_query = text("""
-        INSERT INTO CommandeItems (
+        INSERT INTO commande_items (
             item_id, commande_id, product_id, description_item, quantity,
             unit_price_ht, vat_rate, total_item_ht, total_item_ttc,
             weight, dimensions_text, product_language_code
@@ -288,8 +288,8 @@ def get_items_for_commande(commande_id: str, conn = None) -> list[dict]: # conn 
                p.language_code AS global_product_language_code,
                p.weight AS global_product_weight,
                p.dimensions AS global_product_dimensions
-        FROM CommandeItems ci
-        JOIN Products p ON ci.product_id = p.product_id
+        FROM commande_items ci
+        JOIN products p ON ci.product_id = p.product_id
         WHERE ci.commande_id = :commande_id
         ORDER BY ci.item_id -- Or some other ordering if items have a sequence
     """)
@@ -322,7 +322,7 @@ def update_commande_item(item_id: str, data: dict, conn = None) -> bool: # conn 
         recalculate_totals = True
         # Fetch current values if not all are being updated, to ensure correct calculation
         if not all(k in fields_to_update for k in ['quantity', 'unit_price_ht', 'vat_rate']): # vat_rate also needed if not in fields_to_update for calc
-            current_item_sql = text("SELECT quantity, unit_price_ht, vat_rate FROM CommandeItems WHERE item_id = :item_id")
+            current_item_sql = text("SELECT quantity, unit_price_ht, vat_rate FROM commande_items WHERE item_id = :item_id")
             if _is_sqlalchemy_obj(conn):
                 current_item_result = conn.execute(current_item_sql, {"item_id": item_id})
             else:
@@ -351,7 +351,7 @@ def update_commande_item(item_id: str, data: dict, conn = None) -> bool: # conn 
 
     set_clauses = [f"{field} = :{field}" for field in fields_to_update.keys()]
 
-    sql_query_str = f"UPDATE CommandeItems SET {', '.join(set_clauses)} WHERE item_id = :item_id_where"
+    sql_query_str = f"UPDATE commande_items SET {', '.join(set_clauses)} WHERE item_id = :item_id_where"
     sql_query = text(sql_query_str)
 
     try:
@@ -368,7 +368,7 @@ def update_commande_item(item_id: str, data: dict, conn = None) -> bool: # conn 
 @_manage_conn
 def delete_commande_item(item_id: str, conn = None) -> bool: # conn is Session
     """Deletes a commande item by its ID."""
-    sql_query = text("DELETE FROM CommandeItems WHERE item_id = :item_id")
+    sql_query = text("DELETE FROM commande_items WHERE item_id = :item_id")
     try:
         if _is_sqlalchemy_obj(conn):
             result = conn.execute(sql_query, {"item_id": item_id})
@@ -389,7 +389,7 @@ def get_next_commande_reference(conn = None, prefix="CMD") -> str: # conn is Ses
     current_year = datetime.now().year
     year_prefix_like = f"{prefix}-{current_year}-%"
 
-    sql_query = text("SELECT commande_reference FROM Commandes WHERE commande_reference LIKE :year_prefix_like ORDER BY commande_reference DESC LIMIT 1")
+    sql_query = text("SELECT commande_reference FROM commandes WHERE commande_reference LIKE :year_prefix_like ORDER BY commande_reference DESC LIMIT 1")
 
     try:
         if _is_sqlalchemy_obj(conn):
@@ -446,11 +446,11 @@ def get_all_commandes_with_details(filters: dict = None, limit: int = None, offs
             p.project_name,
             s.status_name AS status_commande_name, s.color_hex AS status_commande_color,
             u.username AS created_by_username
-        FROM Commandes cmd
-        JOIN Clients c ON cmd.client_id = c.client_id
-        LEFT JOIN Projects p ON cmd.project_id = p.project_id
-        JOIN StatusSettings s ON cmd.status_commande_id = s.status_id AND s.status_type = 'Commande'
-        LEFT JOIN Users u ON cmd.created_by_user_id = u.user_id
+        FROM commandes cmd
+        JOIN clients c ON cmd.client_id = c.client_id
+        LEFT JOIN projects p ON cmd.project_id = p.project_id
+        JOIN status_settings s ON cmd.status_commande_id = s.status_id AND s.status_type = 'Commande'
+        LEFT JOIN users u ON cmd.created_by_user_id = u.user_id
     """
     conditions = []
 
@@ -499,8 +499,8 @@ def get_all_commandes_with_details(filters: dict = None, limit: int = None, offs
 def get_all_commandes_count(filters: dict = None, conn = None) -> int: # conn is Session
     """Counts all commandes based on filters."""
     params_dict = {}
-    base_sql = "SELECT COUNT(DISTINCT cmd.commande_id) FROM Commandes cmd"
-    joins = " JOIN Clients c ON cmd.client_id = c.client_id LEFT JOIN Projects p ON cmd.project_id = p.project_id JOIN StatusSettings s ON cmd.status_commande_id = s.status_id AND s.status_type = 'Commande' LEFT JOIN Users u ON cmd.created_by_user_id = u.user_id"
+    base_sql = "SELECT COUNT(DISTINCT cmd.commande_id) FROM commandes cmd"
+    joins = " JOIN clients c ON cmd.client_id = c.client_id LEFT JOIN projects p ON cmd.project_id = p.project_id JOIN status_settings s ON cmd.status_commande_id = s.status_id AND s.status_type = 'Commande' LEFT JOIN users u ON cmd.created_by_user_id = u.user_id"
     conditions = []
 
     if filters:

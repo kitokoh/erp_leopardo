@@ -18,7 +18,7 @@ def add_candidate_progress(progress_data: dict) -> str | None:
     try:
         cursor = conn.cursor()
         query = """
-            INSERT INTO CandidateProgress (
+            INSERT INTO candidate_progress (
                 candidate_progress_id, candidate_id, recruitment_step_id, status_id,
                 notes, completed_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -51,7 +51,7 @@ def get_candidate_progress_by_id(candidate_progress_id: str) -> dict | None:
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM CandidateProgress WHERE candidate_progress_id = ?"
+        query = "SELECT * FROM candidate_progress WHERE candidate_progress_id = ?"
         cursor.execute(query, (candidate_progress_id,))
         row = cursor.fetchone()
         if row:
@@ -77,8 +77,8 @@ def get_progress_for_candidate(candidate_id: str) -> list[dict]:
         # Joining with RecruitmentSteps to also fetch step_name and step_order
         query = """
             SELECT cp.*, rs.step_name, rs.step_order
-            FROM CandidateProgress cp
-            JOIN RecruitmentSteps rs ON cp.recruitment_step_id = rs.recruitment_step_id
+            FROM candidate_progress cp
+            JOIN recruitment_steps rs ON cp.recruitment_step_id = rs.recruitment_step_id
             WHERE cp.candidate_id = ?
             ORDER BY rs.step_order ASC, cp.updated_at DESC
         """
@@ -103,7 +103,7 @@ def get_progress_for_candidate_at_step(candidate_id: str, recruitment_step_id: s
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM CandidateProgress WHERE candidate_id = ? AND recruitment_step_id = ?"
+        query = "SELECT * FROM candidate_progress WHERE candidate_id = ? AND recruitment_step_id = ?"
         cursor.execute(query, (candidate_id, recruitment_step_id))
         row = cursor.fetchone()
         if row:
@@ -144,7 +144,7 @@ def update_candidate_progress(candidate_progress_id: str, update_data: dict) -> 
         update_fields.append("updated_at = ?")
         params.append(datetime.now())
 
-        query = f"UPDATE CandidateProgress SET {', '.join(update_fields)} WHERE candidate_progress_id = ?"
+        query = f"UPDATE candidate_progress SET {', '.join(update_fields)} WHERE candidate_progress_id = ?"
         params.append(candidate_progress_id)
 
         cursor.execute(query, tuple(params))
@@ -164,7 +164,7 @@ def delete_candidate_progress(candidate_progress_id: str) -> bool:
     conn = get_db_connection()
     try:
         cursor = conn.cursor()
-        query = "DELETE FROM CandidateProgress WHERE candidate_progress_id = ?"
+        query = "DELETE FROM candidate_progress WHERE candidate_progress_id = ?"
         cursor.execute(query, (candidate_progress_id,))
         conn.commit()
         return cursor.rowcount > 0
@@ -192,20 +192,20 @@ if __name__ == '__main__':
         try:
             cur_setup = conn_setup.cursor()
             # Get or create CandidateProgress Status 'Pending'
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Pending', 'CandidateProgress'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Pending', 'CandidateProgress'))
             row = cur_setup.fetchone()
             if row: _dummy_status_pending_prog = row[0]
             else:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?,?)", ('Pending', 'CandidateProgress'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?,?)", ('Pending', 'CandidateProgress'))
                 conn_setup.commit()
                 _dummy_status_pending_prog = cur_setup.lastrowid
 
             # Get or create CandidateProgress Status 'Completed'
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Completed', 'CandidateProgress'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Completed', 'CandidateProgress'))
             row = cur_setup.fetchone()
             if row: _dummy_status_completed_prog = row[0]
             else:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?,?)", ('Completed', 'CandidateProgress'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?,?)", ('Completed', 'CandidateProgress'))
                 conn_setup.commit()
                 _dummy_status_completed_prog = cur_setup.lastrowid
             print(f"Setup: Pending Status ID: {_dummy_status_pending_prog}, Completed Status ID: {_dummy_status_completed_prog}")
@@ -214,12 +214,12 @@ if __name__ == '__main__':
             # This is a hack for the example. Proper tests would use recruitment_steps_crud.
             # We only need this if we are testing get_progress_for_candidate which joins.
             # The current _dummy_step_id_prog is just a UUID. Let's try to insert a minimal step if not found by this UUID.
-            cur_setup.execute("SELECT recruitment_step_id FROM RecruitmentSteps WHERE recruitment_step_id = ?", (_dummy_step_id_prog,))
+            cur_setup.execute("SELECT recruitment_step_id FROM recruitment_steps WHERE recruitment_step_id = ?", (_dummy_step_id_prog,))
             if not cur_setup.fetchone():
                 # Need a dummy job opening ID for this step
                 dummy_job_id_for_step_for_progress = str(uuid.uuid4())
                 # Minimal job opening (not using CRUD for simplicity here, which is bad practice but for quick demo)
-                # cur_setup.execute("INSERT OR IGNORE INTO JobOpenings (job_opening_id, title, status_id) VALUES (?,?,?)",
+                # cur_setup.execute("INSERT OR IGNORE INTO job_openings (job_opening_id, title, status_id) VALUES (?,?,?)",
                 #                   (dummy_job_id_for_step_for_progress, "Dummy Job for Progress Step", 1)) # Assuming status 1 exists
                 # conn_setup.commit()
                 # print(f"INFO: Created dummy job opening {dummy_job_id_for_step_for_progress} for step")
@@ -228,7 +228,7 @@ if __name__ == '__main__':
                 # This job_opening_id likely doesn't exist, so this will fail if FKs are on.
                 # This highlights the complexity of testing CRUDs with FKs without a full test setup.
                 # For now, we'll assume this might fail silently or pass if FKs are deferred/off in test DB.
-                cur_setup.execute("INSERT OR IGNORE INTO RecruitmentSteps (recruitment_step_id, job_opening_id, step_name, step_order) VALUES (?, ?, ?, ?)",
+                cur_setup.execute("INSERT OR IGNORE INTO recruitment_steps (recruitment_step_id, job_opening_id, step_name, step_order) VALUES (?, ?, ?, ?)",
                                   (_dummy_step_id_prog, dummy_job_id_for_step_for_progress, 'Dummy Step for Progress Test', 1))
                 conn_setup.commit()
                 print(f"INFO: Dummy recruitment step {_dummy_step_id_prog} insertion attempted.")
@@ -332,8 +332,8 @@ def setup_step2_for_progress(step_id, cand_id, status_id):
     try:
         cursor = conn.cursor()
         dummy_job_id = str(uuid.uuid4())
-        # cursor.execute("INSERT OR IGNORE INTO JobOpenings (job_opening_id, title, status_id) VALUES (?,?,?)", (dummy_job_id, "Dummy Job for Step 2", 1))
-        cursor.execute("INSERT OR IGNORE INTO RecruitmentSteps (recruitment_step_id, job_opening_id, step_name, step_order) VALUES (?, ?, ?, ?)",
+        # cursor.execute("INSERT OR IGNORE INTO job_openings (job_opening_id, title, status_id) VALUES (?,?,?)", (dummy_job_id, "Dummy Job for Step 2", 1))
+        cursor.execute("INSERT OR IGNORE INTO recruitment_steps (recruitment_step_id, job_opening_id, step_name, step_order) VALUES (?, ?, ?, ?)",
                        (step_id, dummy_job_id, 'Dummy Step 2 for Progress Test', 2))
         conn.commit()
         print(f"INFO: Helper - Dummy recruitment step {step_id} insertion attempted.")

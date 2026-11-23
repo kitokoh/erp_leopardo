@@ -20,7 +20,7 @@ def add_job_opening(job_opening_data: dict, conn: sqlite3.Connection = None) -> 
     try:
         cursor = conn.cursor()
         query = """
-            INSERT INTO JobOpenings (
+            INSERT INTO job_openings (
                 job_opening_id, title, description, status_id, department_id,
                 created_by_user_id, closing_date, created_at, updated_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -58,7 +58,7 @@ def get_job_opening_by_id(job_opening_id: str, conn: sqlite3.Connection = None) 
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM JobOpenings WHERE job_opening_id = ?"
+        query = "SELECT * FROM job_openings WHERE job_opening_id = ?"
         cursor.execute(query, (job_opening_id,))
         row = cursor.fetchone()
         if row:
@@ -87,7 +87,7 @@ def get_all_job_openings(filters: dict = None, limit: int = 100, offset: int = 0
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
-        query = "SELECT * FROM JobOpenings"
+        query = "SELECT * FROM job_openings"
         params = []
 
         if filters:
@@ -145,7 +145,7 @@ def update_job_opening(job_opening_id: str, update_data: dict, conn: sqlite3.Con
         update_fields.append("updated_at = ?")
         params.append(datetime.now())
 
-        query = f"UPDATE JobOpenings SET {', '.join(update_fields)} WHERE job_opening_id = ?"
+        query = f"UPDATE job_openings SET {', '.join(update_fields)} WHERE job_opening_id = ?"
         params.append(job_opening_id)
 
         cursor.execute(query, tuple(params))
@@ -170,7 +170,7 @@ def delete_job_opening(job_opening_id: str, conn: sqlite3.Connection = None) -> 
 
     try:
         cursor = conn.cursor()
-        query = "DELETE FROM JobOpenings WHERE job_opening_id = ?"
+        query = "DELETE FROM job_openings WHERE job_opening_id = ?"
         cursor.execute(query, (job_opening_id,))
         conn.commit()
         return cursor.rowcount > 0
@@ -196,18 +196,18 @@ if __name__ == '__main__':
         db_conn = get_db_connection()
         try:
             cur = db_conn.cursor()
-            cur.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Open', 'JobOpening'))
+            cur.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Open', 'JobOpening'))
             row = cur.fetchone()
             if row:
                 return row[0]
             else:
                 # Try to find any status of type JobOpening
-                cur.execute("SELECT status_id FROM StatusSettings WHERE status_type = ?", ('JobOpening',))
+                cur.execute("SELECT status_id FROM status_settings WHERE status_type = ?", ('JobOpening',))
                 row = cur.fetchone()
                 if row: return row[0]
                 # If still no status, create a dummy one (less ideal for testing CRUD itself)
                 print("Attempting to create a dummy 'Open' status for JobOpening type for testing.")
-                cur.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type, color_hex, icon_name) VALUES (?, ?, ?, ?)",
+                cur.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type, color_hex, icon_name) VALUES (?, ?, ?, ?)",
                             ('Open', 'JobOpening', '#00FF00', 'test-icon'))
                 db_conn.commit()
                 return cur.lastrowid

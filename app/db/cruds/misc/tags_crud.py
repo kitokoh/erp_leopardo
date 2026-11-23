@@ -8,7 +8,7 @@ logger = logging.getLogger(__name__)
 def add_tag(data: dict, conn: sqlite3.Connection = None) -> int | None:
     """Adds a new tag. Expects data['tag_name']."""
     cursor = conn.cursor()
-    sql = "INSERT INTO Tags (tag_name) VALUES (?)"
+    sql = "INSERT INTO tags (tag_name) VALUES (?)"
     try:
         cursor.execute(sql, (data['tag_name'],))
         return cursor.lastrowid
@@ -24,7 +24,7 @@ def add_tag(data: dict, conn: sqlite3.Connection = None) -> int | None:
 def get_tag_by_id(tag_id: int, conn: sqlite3.Connection = None) -> dict | None:
     """Retrieves a tag by its ID."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Tags WHERE tag_id = ?", (tag_id,))
+    cursor.execute("SELECT * FROM tags WHERE tag_id = ?", (tag_id,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -32,7 +32,7 @@ def get_tag_by_id(tag_id: int, conn: sqlite3.Connection = None) -> dict | None:
 def get_tag_by_name(tag_name: str, conn: sqlite3.Connection = None) -> dict | None:
     """Retrieves a tag by its name."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Tags WHERE tag_name = ?", (tag_name,))
+    cursor.execute("SELECT * FROM tags WHERE tag_name = ?", (tag_name,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -40,7 +40,7 @@ def get_tag_by_name(tag_name: str, conn: sqlite3.Connection = None) -> dict | No
 def get_tags(conn: sqlite3.Connection = None) -> list[dict]:
     """Retrieves all tags."""
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM Tags ORDER BY tag_name")
+    cursor.execute("SELECT * FROM tags ORDER BY tag_name")
     return [dict(row) for row in cursor.fetchall()]
 
 @_manage_conn
@@ -49,7 +49,7 @@ def update_tag(tag_id: int, data: dict, conn: sqlite3.Connection = None) -> bool
     if 'tag_name' not in data:
         return False
     cursor = conn.cursor()
-    sql = "UPDATE Tags SET tag_name = ? WHERE tag_id = ?"
+    sql = "UPDATE tags SET tag_name = ? WHERE tag_id = ?"
     try:
         cursor.execute(sql, (data['tag_name'], tag_id))
         return cursor.rowcount > 0
@@ -62,7 +62,7 @@ def delete_tag(tag_id: int, conn: sqlite3.Connection = None) -> bool:
     """Deletes a tag."""
     cursor = conn.cursor()
     try:
-        cursor.execute("DELETE FROM Tags WHERE tag_id = ?", (tag_id,))
+        cursor.execute("DELETE FROM tags WHERE tag_id = ?", (tag_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
         logger.error(f"Database error deleting tag {tag_id}: {e}")

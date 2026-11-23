@@ -19,7 +19,7 @@ def add_candidate(candidate_data: dict) -> str | None:
     try:
         cursor = conn.cursor()
         query = """
-            INSERT INTO Candidates (
+            INSERT INTO candidates (
                 candidate_id, job_opening_id, first_name, last_name, email, phone,
                 resume_path, cover_letter_path, application_source, current_status_id,
                 application_date, notes, linked_contact_id
@@ -59,7 +59,7 @@ def get_candidate_by_id(candidate_id: str) -> dict | None:
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM Candidates WHERE candidate_id = ?"
+        query = "SELECT * FROM candidates WHERE candidate_id = ?"
         cursor.execute(query, (candidate_id,))
         row = cursor.fetchone()
         if row:
@@ -81,7 +81,7 @@ def get_candidates_by_job_opening(job_opening_id: str, limit: int = 100, offset:
     try:
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
-        query = "SELECT * FROM Candidates WHERE job_opening_id = ? ORDER BY application_date DESC LIMIT ? OFFSET ?"
+        query = "SELECT * FROM candidates WHERE job_opening_id = ? ORDER BY application_date DESC LIMIT ? OFFSET ?"
         cursor.execute(query, (job_opening_id, limit, offset))
         rows = cursor.fetchall()
         for row in rows:
@@ -106,7 +106,7 @@ def get_all_candidates(filters: dict = None, limit: int = 100, offset: int = 0) 
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
 
-        query = "SELECT * FROM Candidates"
+        query = "SELECT * FROM candidates"
         params = []
 
         if filters:
@@ -164,7 +164,7 @@ def update_candidate(candidate_id: str, update_data: dict) -> bool:
         # update_fields.append("updated_at = ?")
         # params.append(datetime.now())
 
-        query = f"UPDATE Candidates SET {', '.join(update_fields)} WHERE candidate_id = ?"
+        query = f"UPDATE candidates SET {', '.join(update_fields)} WHERE candidate_id = ?"
         params.append(candidate_id)
 
         cursor.execute(query, tuple(params))
@@ -186,7 +186,7 @@ def delete_candidate(candidate_id: str) -> bool:
     try:
         cursor = conn.cursor()
         # ON DELETE CASCADE for CandidateProgress and Interviews should handle related records.
-        query = "DELETE FROM Candidates WHERE candidate_id = ?"
+        query = "DELETE FROM candidates WHERE candidate_id = ?"
         cursor.execute(query, (candidate_id,))
         conn.commit()
         return cursor.rowcount > 0
@@ -213,28 +213,28 @@ if __name__ == '__main__':
         try:
             cur_setup = conn_setup.cursor()
             # Get or create JobOpening Status
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Open', 'JobOpening'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Open', 'JobOpening'))
             row = cur_setup.fetchone()
             job_opening_status_id = row[0] if row else None
             if not job_opening_status_id:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?, ?)", ('Open', 'JobOpening'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?, ?)", ('Open', 'JobOpening'))
                 conn_setup.commit()
                 job_opening_status_id = cur_setup.lastrowid
 
             # Get or create CandidateApplication Statuses
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Applied', 'CandidateApplication'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Applied', 'CandidateApplication'))
             row = cur_setup.fetchone()
             _test_status_id_applied = row[0] if row else None
             if not _test_status_id_applied:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?, ?)", ('Applied', 'CandidateApplication'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?, ?)", ('Applied', 'CandidateApplication'))
                 conn_setup.commit()
                 _test_status_id_applied = cur_setup.lastrowid
 
-            cur_setup.execute("SELECT status_id FROM StatusSettings WHERE status_name = ? AND status_type = ?", ('Screening', 'CandidateApplication'))
+            cur_setup.execute("SELECT status_id FROM status_settings WHERE status_name = ? AND status_type = ?", ('Screening', 'CandidateApplication'))
             row = cur_setup.fetchone()
             _test_status_id_screening = row[0] if row else None
             if not _test_status_id_screening:
-                cur_setup.execute("INSERT OR IGNORE INTO StatusSettings (status_name, status_type) VALUES (?, ?)", ('Screening', 'CandidateApplication'))
+                cur_setup.execute("INSERT OR IGNORE INTO status_settings (status_name, status_type) VALUES (?, ?)", ('Screening', 'CandidateApplication'))
                 conn_setup.commit()
                 _test_status_id_screening = cur_setup.lastrowid
 

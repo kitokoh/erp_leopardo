@@ -63,7 +63,7 @@ class ItemLocationsCRUD:
         try:
             # Prepare SQL query for insertion
             sql = """
-                INSERT INTO ItemLocations (
+                INSERT INTO item_locations (
                     location_id, location_name, parent_location_id, location_type,
                     description, visual_coordinates, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -113,7 +113,7 @@ class ItemLocationsCRUD:
         """
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT * FROM ItemLocations WHERE location_id = ?", (location_id,))
+            cursor.execute("SELECT * FROM item_locations WHERE location_id = ?", (location_id,))
             location_row = cursor.fetchone()
             if location_row:
                 return {'success': True, 'data': object_to_dict(location_row)}
@@ -142,10 +142,10 @@ class ItemLocationsCRUD:
         try:
             if parent_location_id is None:
                 # Query for top-level locations
-                cursor.execute("SELECT * FROM ItemLocations WHERE parent_location_id IS NULL ORDER BY location_name")
+                cursor.execute("SELECT * FROM item_locations WHERE parent_location_id IS NULL ORDER BY location_name")
             else:
                 # Query for children of the specified parent
-                cursor.execute("SELECT * FROM ItemLocations WHERE parent_location_id = ? ORDER BY location_name", (parent_location_id,))
+                cursor.execute("SELECT * FROM item_locations WHERE parent_location_id = ? ORDER BY location_name", (parent_location_id,))
             locations_rows = cursor.fetchall()
             return {'success': True, 'data': [object_to_dict(loc) for loc in locations_rows]}
         except Exception as e:
@@ -167,7 +167,7 @@ class ItemLocationsCRUD:
         """
         cursor = conn.cursor()
         try:
-            sql = "SELECT * FROM ItemLocations"
+            sql = "SELECT * FROM item_locations"
             params = []
             if location_type:
                 sql += " WHERE location_type = ?"
@@ -221,7 +221,7 @@ class ItemLocationsCRUD:
         # Add location_id to the end of values for the WHERE clause
         values.append(location_id)
 
-        sql = f"UPDATE ItemLocations SET {', '.join(fields_to_update)} WHERE location_id = ?"
+        sql = f"UPDATE item_locations SET {', '.join(fields_to_update)} WHERE location_id = ?"
 
         try:
             cursor.execute(sql, tuple(values))
@@ -252,7 +252,7 @@ class ItemLocationsCRUD:
             if children_check['success'] and children_check['data']:
                 return {'success': False, 'error': 'Cannot delete location with child locations. Re-parent or delete children first.'}
 
-            cursor.execute("DELETE FROM ItemLocations WHERE location_id = ?", (location_id,))
+            cursor.execute("DELETE FROM item_locations WHERE location_id = ?", (location_id,))
             conn.commit()
             if cursor.rowcount > 0:
                 return {'success': True, 'data': {'message': 'ItemLocation deleted successfully.'}}
@@ -295,7 +295,7 @@ class ItemLocationsCRUD:
 
         try:
             sql = """
-                INSERT INTO ItemStorageLocations (
+                INSERT INTO item_storage_locations (
                     item_storage_location_id, item_id, location_id,
                     quantity, notes, created_at, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -343,7 +343,7 @@ class ItemLocationsCRUD:
         """
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT * FROM ItemStorageLocations WHERE item_storage_location_id = ?", (isl_id,))
+            cursor.execute("SELECT * FROM item_storage_locations WHERE item_storage_location_id = ?", (isl_id,))
             link_row = cursor.fetchone()
             if link_row:
                 return {'success': True, 'data': object_to_dict(link_row)}
@@ -375,8 +375,8 @@ class ItemLocationsCRUD:
                     isl.quantity, isl.notes, isl.created_at AS isl_created_at, isl.updated_at AS isl_updated_at,
                     il.location_name, il.location_type, il.description AS location_description,
                     il.parent_location_id, il.visual_coordinates
-                FROM ItemStorageLocations isl
-                JOIN ItemLocations il ON isl.location_id = il.location_id
+                FROM item_storage_locations isl
+                JOIN item_locations il ON isl.location_id = il.location_id
                 WHERE isl.item_id = ?
                 ORDER BY il.location_name
             """, (item_id,))
@@ -408,8 +408,8 @@ class ItemLocationsCRUD:
                     isl.quantity, isl.notes, isl.created_at AS isl_created_at, isl.updated_at AS isl_updated_at,
                     isi.item_name, isi.item_code, isi.description AS item_description, isi.category AS item_category,
                     isi.manufacturer, isi.supplier, isi.unit_of_measure
-                FROM ItemStorageLocations isl
-                JOIN InternalStockItems isi ON isl.item_id = isi.item_id
+                FROM item_storage_locations isl
+                JOIN internal_stock_items isi ON isl.item_id = isi.item_id
                 WHERE isl.location_id = ?
                 ORDER BY isi.item_name
             """, (location_id,))
@@ -454,7 +454,7 @@ class ItemLocationsCRUD:
         values.append(current_time)
         values.append(isl_id)
 
-        sql = f"UPDATE ItemStorageLocations SET {', '.join(fields_to_update)} WHERE item_storage_location_id = ?"
+        sql = f"UPDATE item_storage_locations SET {', '.join(fields_to_update)} WHERE item_storage_location_id = ?"
 
         try:
             cursor.execute(sql, tuple(values))
@@ -485,7 +485,7 @@ class ItemLocationsCRUD:
         """
         cursor = conn.cursor()
         try:
-            cursor.execute("DELETE FROM ItemStorageLocations WHERE item_storage_location_id = ?", (isl_id,))
+            cursor.execute("DELETE FROM item_storage_locations WHERE item_storage_location_id = ?", (isl_id,))
             conn.commit()
             if cursor.rowcount > 0:
                 logger.info(f"Successfully unlinked item (ISL ID: {isl_id}).")
@@ -512,7 +512,7 @@ class ItemLocationsCRUD:
         cursor = conn.cursor()
         try:
             cursor.execute("""
-                DELETE FROM ItemStorageLocations
+                DELETE FROM item_storage_locations
                 WHERE item_id = ? AND location_id = ?
             """, (item_id, location_id))
             conn.commit()
@@ -545,7 +545,7 @@ class ItemLocationsCRUD:
         # Ensure this part does not call a @_manage_conn decorated function to avoid nested connection issues
         # if called from within another @_manage_conn decorated function using the same conn_passed.
         # Direct execution on the passed cursor is fine.
-        current_location_query = "SELECT location_name, parent_location_id FROM ItemLocations WHERE location_id = ?"
+        current_location_query = "SELECT location_name, parent_location_id FROM item_locations WHERE location_id = ?"
         cursor.execute(current_location_query, (location_id,))
         current_loc = cursor.fetchone()
 
@@ -605,7 +605,7 @@ class ItemLocationsCRUD:
         cursor = conn.cursor()
         try:
             cursor.execute("""
-                SELECT * FROM ItemStorageLocations
+                SELECT * FROM item_storage_locations
                 WHERE item_id = ? AND location_id = ?
             """, (item_id, location_id)) # Updated table name
             link_row = cursor.fetchone()

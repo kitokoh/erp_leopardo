@@ -331,15 +331,22 @@ def get_default_status_for_commande_creation(db: Session) -> Optional[Status]:
     """Gets the default status for new commandes (e.g., 'Brouillon')."""
     return get_default_status_for_type(StatusType.COMMANDE, preferred_name="Brouillon", db=db)
 
-def get_archived_status_for_client() -> Optional[Status]:
-    """Gets the designated 'Archivé' status for clients."""
-    client_statuses = get_statuses_by_type(StatusType.CLIENT)
+def get_archived_status_for_client(db: Session = None) -> Optional[Status]:
+    """Gets the designated 'Archivé' status for clients.
+
+    `db` is optional and only kept for backwards compatibility: callers such as
+    clients_crud.delete_client() pass the active SQLAlchemy session. Without it
+    the underlying status_settings_crud.get_all_status_settings() received
+    conn=None and raised AttributeError, so the lookup always failed and the
+    soft-delete could not set the 'Archivé' status.
+    """
+    client_statuses = get_statuses_by_type(StatusType.CLIENT, db=db)
     for status in client_statuses:
         if status.is_archival: # Check the is_archival flag from the Status object
             return status
     # Fallback: try to find by name if is_archival flag wasn't set correctly or uniformly
     logger.warning("No client status explicitly marked as 'is_archival=True'. Trying to find by name 'Archivé'.")
-    archived_by_name = get_default_status_for_type(StatusType.CLIENT, preferred_name="Archivé")
+    archived_by_name = get_default_status_for_type(StatusType.CLIENT, preferred_name="Archivé", db=db)
     if archived_by_name and archived_by_name.name.lower() == "archivé": # Ensure it actually found "Archivé"
         return archived_by_name
 

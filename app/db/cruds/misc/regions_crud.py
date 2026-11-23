@@ -36,7 +36,7 @@ class RegionsCRUD(GenericCRUD):
 
         now = datetime.utcnow().isoformat() + "Z"
         sql = """
-            INSERT INTO Regions (region_name, country_id, created_at, updated_at)
+            INSERT INTO regions (region_name, country_id, created_at, updated_at)
             VALUES (?, ?, ?, ?)
         """
         params = (region_name, country_id, now, now)
@@ -84,7 +84,7 @@ class RegionsCRUD(GenericCRUD):
         Returns:
             dict | None: A dictionary representing the region if found, otherwise None.
         """
-        sql = "SELECT * FROM Regions WHERE region_name = ? AND country_id = ?"
+        sql = "SELECT * FROM regions WHERE region_name = ? AND country_id = ?"
         try:
             cursor = conn.cursor()
             cursor.execute(sql, (region_name, country_id))
@@ -106,7 +106,7 @@ class RegionsCRUD(GenericCRUD):
         Returns:
             list[dict]: A list of dictionaries, where each dictionary is a region record.
         """
-        sql = "SELECT * FROM Regions WHERE country_id = ? ORDER BY region_name"
+        sql = "SELECT * FROM regions WHERE country_id = ? ORDER BY region_name"
         try:
             cursor = conn.cursor()
             cursor.execute(sql, (country_id,))

@@ -187,33 +187,109 @@ def get_tasks_by_assignee_id(assignee_team_member_id: int, conn: sqlite3.Connect
     return [dict(row) for row in cursor.fetchall()]
 
 # --- Task dependencies -----------------------------------------------------
-# NOTE: there is no task_dependencies table in the schema yet. These helpers
-# used to return True/[] unconditionally, which made the UI report a successful
-# dependency creation that was never persisted. They now fail loudly instead of
-# lying, so callers can surface "not supported yet" rather than a false success.
-# Implementing them requires a migration adding a task_dependencies table.
+# The `task_dependencies` table is created by Alembic revision b7f1c2d4e5a6
+# (app/migrations/versions/b7f1c2d4e5a6_add_task_dependencies.py) and mapped by
+# app/models/db/misc/task_dependency.py. These helpers used to return True/[]
+# unconditionally, which made the UI report a successful dependency creation
+# that was never persisted. They now really read/write the table.
 
 @_manage_conn
 def add_task_dependency(task_id: int, depends_on_task_id: int, conn: sqlite3.Connection = None) -> bool:
-    logger.warning(
-        "add_task_dependency called but no task_dependencies table exists in the schema; "
-        "dependency was NOT persisted (task %s -> %s).", task_id, depends_on_task_id
-    )
-    return False
+    """
+    Records that `task_id` depends on `depends_on_task_id` (the predecessor must
+    be finished first). Returns True only when the row was actually persisted.
+    """
+    if task_id is None or depends_on_task_id is None:
+        logger.error("add_task_dependency: both task_id and depends_on_task_id are required.")
+        return False
+    if task_id == depends_on_task_id:
+        logger.error("add_task_dependency: a task cannot depend on itself (task %s).", task_id)
+        return False
+
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "INSERT OR IGNORE INTO task_dependencies (task_id, depends_on_task_id) VALUES (?, ?)",
+            (task_id, depends_on_task_id),
+        )
+        if cursor.rowcount > 0:
+            logger.info("Dependency recorded: task %s depends on %s.", task_id, depends_on_task_id)
+            return True
+        logger.warning(
+            "Dependency task %s -> %s already exists (or was rejected by a constraint).",
+            task_id, depends_on_task_id,
+        )
+        return False
+    except sqlite3.Error as e:
+        logger.error(
+            "add_task_dependency failed for task %s -> %s: %s",
+            task_id, depends_on_task_id, e, exc_info=True,
+        )
+        return False
 
 
 @_manage_conn
 def get_predecessor_tasks(task_id: int, conn: sqlite3.Connection = None) -> list[dict]:
-    logger.warning("get_predecessor_tasks called but no task_dependencies table exists; returning []")
-    return []
+    """Returns the tasks that must be completed before `task_id` can start."""
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT t.*
+            FROM task_dependencies d
+            JOIN tasks t ON t.task_id = d.depends_on_task_id
+            WHERE d.task_id = ?
+            ORDER BY t.task_id ASC
+            """,
+            (task_id,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logger.error("get_predecessor_tasks failed for task %s: %s", task_id, e, exc_info=True)
+        return []
+
+
+@_manage_conn
+def get_dependent_tasks(task_id: int, conn: sqlite3.Connection = None) -> list[dict]:
+    """Returns the tasks that depend on `task_id` (its successors)."""
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT t.*
+            FROM task_dependencies d
+            JOIN tasks t ON t.task_id = d.task_id
+            WHERE d.depends_on_task_id = ?
+            ORDER BY t.task_id ASC
+            """,
+            (task_id,),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+    except sqlite3.Error as e:
+        logger.error("get_dependent_tasks failed for task %s: %s", task_id, e, exc_info=True)
+        return []
+
 
 @_manage_conn
 def remove_task_dependency(task_id: int, depends_on_task_id: int, conn: sqlite3.Connection = None) -> bool:
-    logger.warning(
-        "remove_task_dependency called but no task_dependencies table exists; nothing to remove (task %s -> %s).",
-        task_id, depends_on_task_id
-    )
-    return False
+    """Removes the dependency edge `task_id` -> `depends_on_task_id`."""
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "DELETE FROM task_dependencies WHERE task_id = ? AND depends_on_task_id = ?",
+            (task_id, depends_on_task_id),
+        )
+        if cursor.rowcount > 0:
+            logger.info("Dependency removed: task %s no longer depends on %s.", task_id, depends_on_task_id)
+            return True
+        logger.warning("No dependency found for task %s -> %s.", task_id, depends_on_task_id)
+        return False
+    except sqlite3.Error as e:
+        logger.error(
+            "remove_task_dependency failed for task %s -> %s: %s",
+            task_id, depends_on_task_id, e, exc_info=True,
+        )
+        return False
 
 # def get_task_dependencies(task_id: int, conn: sqlite3.Connection = None) -> list[dict]:
 #     pass
@@ -233,6 +309,7 @@ __all__ = [
     "get_tasks_by_assignee_id",
     "add_task_dependency",
     "get_predecessor_tasks",
+    "get_dependent_tasks",
     "remove_task_dependency",
     # Added placeholder for get_tasks_by_status
     "get_tasks_by_status",

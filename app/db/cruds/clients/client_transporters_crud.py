@@ -11,7 +11,7 @@ def assign_transporter_to_client(client_id: str, transporter_id: str, transport_
         cursor = conn.cursor()
         now = datetime.utcnow().isoformat() + "Z"
         sql = """
-            INSERT INTO Client_Transporters (client_id, transporter_id, transport_details, cost_estimate, assigned_at, email_status)
+            INSERT INTO client__transporters (client_id, transporter_id, transport_details, cost_estimate, assigned_at, email_status)
             VALUES (?, ?, ?, ?, ?, ?)
         """
         params = (client_id, transporter_id, transport_details, cost_estimate, now, 'Pending') # Added email_status
@@ -36,8 +36,8 @@ def get_assigned_transporters_for_client(client_id: str) -> list[dict]:
         cursor = conn.cursor()
         sql = """
             SELECT ct.*, t.name as transporter_name, t.contact_person, t.phone, t.email, ct.email_status
-            FROM Client_Transporters ct
-            JOIN Transporters t ON ct.transporter_id = t.transporter_id
+            FROM client__transporters ct
+            JOIN transporters t ON ct.transporter_id = t.transporter_id
             WHERE ct.client_id = ?
             ORDER BY t.name
         """
@@ -56,7 +56,7 @@ def unassign_transporter_from_client(client_transporter_id: int) -> bool:
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        cursor.execute("DELETE FROM Client_Transporters WHERE client_transporter_id = ?", (client_transporter_id,))
+        cursor.execute("DELETE FROM client__transporters WHERE client_transporter_id = ?", (client_transporter_id,))
         conn.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -71,7 +71,7 @@ def update_client_transporter_email_status(client_transporter_id: int, status: s
     try:
         conn = get_db_connection()
         cursor = conn.cursor()
-        sql = "UPDATE Client_Transporters SET email_status = ? WHERE client_transporter_id = ?"
+        sql = "UPDATE client__transporters SET email_status = ? WHERE client_transporter_id = ?"
         cursor.execute(sql, (status, client_transporter_id))
         conn.commit()
         return cursor.rowcount > 0

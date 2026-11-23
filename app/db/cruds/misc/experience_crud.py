@@ -14,7 +14,7 @@ def add_experience(experience_data: dict, conn=None) -> str | None:
     experience_id = str(uuid.uuid4())
     try:
         cursor.execute("""
-            INSERT INTO Experiences (experience_id, title, description, experience_date, type, user_id)
+            INSERT INTO experiences (experience_id, title, description, experience_date, type, user_id)
             VALUES (?, ?, ?, ?, ?, ?)
         """, (
             experience_id,
@@ -44,7 +44,7 @@ def get_experience_by_id(experience_id: str, conn=None) -> dict | None:
     db.row_factory = sqlite3.Row
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT * FROM Experiences WHERE experience_id = ?", (experience_id,))
+        cursor.execute("SELECT * FROM experiences WHERE experience_id = ?", (experience_id,))
         row = cursor.fetchone()
         return dict(row) if row else None
     except sqlite3.Error as e:
@@ -62,7 +62,7 @@ def get_all_experiences(filters: dict = None, limit: int = None, offset: int = 0
     db.row_factory = sqlite3.Row
     cursor = db.cursor()
 
-    query = "SELECT * FROM Experiences"
+    query = "SELECT * FROM experiences"
     params = []
 
     if filters:
@@ -126,7 +126,7 @@ def update_experience(experience_id: str, update_data: dict, conn=None) -> bool:
         return False # No fields to update
 
     params.append(experience_id)
-    query = f"UPDATE Experiences SET {', '.join(fields)}, updated_at = CURRENT_TIMESTAMP WHERE experience_id = ?"
+    query = f"UPDATE experiences SET {', '.join(fields)}, updated_at = CURRENT_TIMESTAMP WHERE experience_id = ?"
 
     try:
         cursor.execute(query, params)
@@ -149,7 +149,7 @@ def delete_experience(experience_id: str, conn=None) -> bool:
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM Experiences WHERE experience_id = ?", (experience_id,))
+        cursor.execute("DELETE FROM experiences WHERE experience_id = ?", (experience_id,))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -172,7 +172,7 @@ def add_experience_related_entity(experience_id: str, entity_type: str, entity_i
     cursor = db.cursor()
     try:
         cursor.execute("""
-            INSERT INTO ExperienceRelatedEntities (experience_id, entity_type, entity_id)
+            INSERT INTO experience_related_entities (experience_id, entity_type, entity_id)
             VALUES (?, ?, ?)
         """, (experience_id, entity_type, entity_id))
         db.commit()
@@ -194,7 +194,7 @@ def get_related_entities_for_experience(experience_id: str, conn=None) -> list[d
     db.row_factory = sqlite3.Row
     cursor = db.cursor()
     try:
-        cursor.execute("SELECT * FROM ExperienceRelatedEntities WHERE experience_id = ?", (experience_id,))
+        cursor.execute("SELECT * FROM experience_related_entities WHERE experience_id = ?", (experience_id,))
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
     except sqlite3.Error as e:
@@ -212,7 +212,7 @@ def remove_experience_related_entity(experience_related_entity_id: int, conn=Non
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM ExperienceRelatedEntities WHERE experience_related_entity_id = ?", (experience_related_entity_id,))
+        cursor.execute("DELETE FROM experience_related_entities WHERE experience_related_entity_id = ?", (experience_related_entity_id,))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -232,7 +232,7 @@ def remove_all_related_entities_for_experience(experience_id: str, conn=None) ->
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM ExperienceRelatedEntities WHERE experience_id = ?", (experience_id,))
+        cursor.execute("DELETE FROM experience_related_entities WHERE experience_id = ?", (experience_id,))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -255,7 +255,7 @@ def add_experience_media(experience_id: str, media_item_id: str, conn=None) -> i
     cursor = db.cursor()
     try:
         cursor.execute("""
-            INSERT INTO ExperienceMedia (experience_id, media_item_id)
+            INSERT INTO experience_media (experience_id, media_item_id)
             VALUES (?, ?)
         """, (experience_id, media_item_id))
         db.commit()
@@ -280,8 +280,8 @@ def get_media_for_experience(experience_id: str, conn=None) -> list[dict]:
         # This query could be enhanced to join with MediaItems table to get media details
         cursor.execute("""
             SELECT em.experience_media_id, em.experience_id, em.media_item_id, mi.title as media_title, mi.filepath as media_filepath, mi.item_type as media_type
-            FROM ExperienceMedia em
-            JOIN MediaItems mi ON em.media_item_id = mi.media_item_id
+            FROM experience_media em
+            JOIN media_items mi ON em.media_item_id = mi.media_item_id
             WHERE em.experience_id = ?
         """, (experience_id,))
         rows = cursor.fetchall()
@@ -301,7 +301,7 @@ def remove_experience_media(experience_media_id: int, conn=None) -> bool:
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM ExperienceMedia WHERE experience_media_id = ?", (experience_media_id,))
+        cursor.execute("DELETE FROM experience_media WHERE experience_media_id = ?", (experience_media_id,))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -321,7 +321,7 @@ def remove_all_media_for_experience(experience_id: str, conn=None) -> bool:
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM ExperienceMedia WHERE experience_id = ?", (experience_id,))
+        cursor.execute("DELETE FROM experience_media WHERE experience_id = ?", (experience_id,))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -344,7 +344,7 @@ def add_experience_tag(experience_id: str, tag_id: int, conn=None) -> int | None
     cursor = db.cursor()
     try:
         cursor.execute("""
-            INSERT INTO ExperienceTags (experience_id, tag_id)
+            INSERT INTO experience_tags (experience_id, tag_id)
             VALUES (?, ?)
         """, (experience_id, tag_id))
         db.commit()
@@ -369,8 +369,8 @@ def get_tags_for_experience(experience_id: str, conn=None) -> list[dict]:
     try:
         cursor.execute("""
             SELECT et.experience_tag_id, et.experience_id, et.tag_id, t.tag_name
-            FROM ExperienceTags et
-            JOIN Tags t ON et.tag_id = t.tag_id
+            FROM experience_tags et
+            JOIN tags t ON et.tag_id = t.tag_id
             WHERE et.experience_id = ?
         """, (experience_id,))
         rows = cursor.fetchall()
@@ -390,7 +390,7 @@ def remove_experience_tag_link(experience_id: str, tag_id: int, conn=None) -> bo
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM ExperienceTags WHERE experience_id = ? AND tag_id = ?", (experience_id, tag_id))
+        cursor.execute("DELETE FROM experience_tags WHERE experience_id = ? AND tag_id = ?", (experience_id, tag_id))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:
@@ -410,7 +410,7 @@ def remove_all_tags_for_experience(experience_id: str, conn=None) -> bool:
     db = conn if conn else get_db_connection()
     cursor = db.cursor()
     try:
-        cursor.execute("DELETE FROM ExperienceTags WHERE experience_id = ?", (experience_id,))
+        cursor.execute("DELETE FROM experience_tags WHERE experience_id = ?", (experience_id,))
         db.commit()
         return cursor.rowcount > 0
     except sqlite3.Error as e:

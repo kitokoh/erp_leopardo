@@ -123,12 +123,38 @@ def test_steps_are_isolated_per_order(db, seed):
     projects_crud.delete_project_and_tasks(db, b)
 
 
-def test_task_dependencies_do_not_fake_success(db):
+def test_task_dependencies_are_really_persisted(db, seed):
     """
-    There is no task_dependencies table yet. The helpers must report failure
-    instead of returning True for a dependency that was never persisted.
+    The task_dependencies table now exists (Alembic b7f1c2d4e5a6). The helpers
+    must really persist and read back the edges instead of returning a
+    hard-coded success for a dependency that was never stored.
     """
-    from app.db.cruds.projects import tasks_crud
+    from app.db.cruds.projects import projects_crud, tasks_crud
 
-    assert tasks_crud.add_task_dependency(1, 2) is False
-    assert tasks_crud.get_predecessor_tasks(1) == []
+    project_id = projects_crud.add_project(
+        db, {"project_name": "PO-DEP", "client_id": seed["client_id"]}
+    )
+    first = tasks_crud.add_task({"project_id": project_id, "task_name": "Step 1"})
+    second = tasks_crud.add_task({"project_id": project_id, "task_name": "Step 2"})
+    assert first and second
+
+    # Step 2 depends on Step 1
+    assert tasks_crud.add_task_dependency(second, first) is True
+
+    predecessors = tasks_crud.get_predecessor_tasks(second)
+    assert [p["task_id"] for p in predecessors] == [first]
+    assert [p["task_name"] for p in predecessors] == ["Step 1"]
+
+    successors = tasks_crud.get_dependent_tasks(first)
+    assert [s["task_id"] for s in successors] == [second]
+
+    # A task cannot depend on itself, and duplicates are rejected
+    assert tasks_crud.add_task_dependency(first, first) is False
+    assert tasks_crud.add_task_dependency(second, first) is False
+
+    # Removal really deletes the edge
+    assert tasks_crud.remove_task_dependency(second, first) is True
+    assert tasks_crud.get_predecessor_tasks(second) == []
+    assert tasks_crud.remove_task_dependency(second, first) is False
+
+    projects_crud.delete_project_and_tasks(db, project_id)

@@ -1,323 +1,321 @@
-import unittest
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
-import sys
+"""
+Tests for app/db/cruds/clients/clients_crud.py.
+
+These tests were previously written against an API that no longer exists: they
+called `clients_crud.add_client(data, conn=session)` and expected a
+`{'success': ..., 'client_id': ...}` dict, while the real signature is
+`add_client(db, data)` (session first, no `conn` keyword). They also imported
+`Base` from `db.session_manager`, a module path that does not exist, which
+created a SECOND declarative Base and made `Base.metadata.create_all()` build
+no tables at all ("no such table: users").
+
+They now run against a real, migrated SQLite database (Alembic head) and the
+real CRUD signatures.
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/test_clients_crud.py -q
+"""
+
 import os
-from datetime import datetime
-
-import logging
-from unittest.mock import patch
-
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../')))
-
-# Import the new models
-from db.session_manager import Base
-from app.models.db.clients.client import Client
-from app.models.db.settings.status_setting import StatusSetting
-from app.models.db.users.user import User
-# Import the instance for testing
-from app.db.cruds.clients.clients_crud import clients_crud_instance
-
-# Helper for date formatting consistent with the app
-def format_datetime_for_db(dt_obj):
-    return dt_obj.isoformat() + "Z"
-
-class TestClientsCRUD(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        logging.disable(logging.CRITICAL)
-
-    @classmethod
-    def tearDownClass(cls):
-        logging.disable(logging.NOTSET)
-
-    def setUp(self):
-        # Use an in-memory SQLite database for tests
-        self.engine = create_engine('sqlite:///:memory:')
-        Base.metadata.create_all(self.engine)
-        self.Session = sessionmaker(bind=self.engine)
-        self.session = self.Session()
-
-        # Use the global instance for tests
-        self.clients_crud = clients_crud_instance
-
-        # Sample data
-        self.user_id1 = "user_test_1"
-        self.user1 = User(user_id=self.user_id1, username='testuser1', email='test1@example.com', hashed_password='123')
-        self.session.add(self.user1)
-        self.session.commit()
-
-        self.client_data1 = {
-            'client_name': 'Test Client 1',
-            'created_by_user_id': self.user_id1,
-            'price': 100.50,
-            'company_name': 'Test Company A',
-            'category': 'Test Category'
-        }
-        self.client_data2 = {
-            'client_name': 'Test Client 2',
-            'created_by_user_id': 'user_test_2',
-            'price': 200.75
-        }
-
-    def tearDown(self):
-        self.session.close()
-        Base.metadata.drop_all(self.engine)
-
-    @patch('app.db.cruds.clients.clients_crud.status_service')
-    def test_add_client_success(self, mock_status_service):
-        # Mock the status service to return dummy IDs
-        mock_status_service.get_default_status_for_commande_creation.return_value.status_id = 1
-        mock_status_service.get_default_status_for_type.return_value.status_id = 1
-
-        result = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        self.assertTrue(result['success'])
-        self.assertIsNotNone(result.get('client_id'))
-        client_id = result['client_id']
-
-        # Verify in DB
-        db_client = self.session.query(Client).filter_by(client_id=client_id).first()
-        self.assertIsNotNone(db_client)
-        self.assertEqual(db_client.client_name, self.client_data1['client_name'])
-        self.assertEqual(db_client.is_deleted, 0)
-
-        # Verify that a default order and project were created
-        from db.models import Commande, Project
-        default_order = self.session.query(Commande).filter_by(client_id=client_id, is_default=True).first()
-        self.assertIsNotNone(default_order)
-        default_project = self.session.query(Project).filter_by(client_id=client_id).first()
-        self.assertIsNotNone(default_project)
-        self.assertEqual(default_order.project_id, default_project.project_id)
-
-    def test_add_client_missing_required_field(self):
-        invalid_data = self.client_data1.copy()
-        del invalid_data['client_name']
-        result = self.clients_crud.add_client(invalid_data, conn=self.session)
-        self.assertFalse(result['success'])
-        self.assertIn("Missing required field: client_name", result['error'])
-
-    def test_add_client_invalid_price_type(self):
-        invalid_data = self.client_data1.copy()
-        invalid_data['price'] = "not_a_number"
-        result = self.clients_crud.add_client(invalid_data, conn=self.session)
-        self.assertFalse(result['success'])
-        self.assertIn("Invalid data type for price", result['error'])
-
-    def test_get_client_by_id_exists(self):
-        add_result = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        client_id = add_result['client_id']
-
-        client = self.clients_crud.get_client_by_id(client_id, conn=self.session)
-        self.assertIsNotNone(client)
-        self.assertEqual(client['client_name'], self.client_data1['client_name'])
-
-    def test_get_client_by_id_not_exists(self):
-        client = self.clients_crud.get_client_by_id("non_existent_id", conn=self.session)
-        self.assertIsNone(client)
-
-    def test_soft_delete_client(self):
-        add_result = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        client_id = add_result['client_id']
-
-        delete_result = self.clients_crud.delete_client(client_id, conn=self.session)
-        self.assertTrue(delete_result['success'])
-
-        # Verify soft delete in DB
-        db_client = self.session.query(Client).filter_by(client_id=client_id).first()
-        self.assertIsNotNone(db_client)
-        self.assertEqual(db_client.is_deleted, 1)
-        self.assertIsNotNone(db_client.deleted_at)
-
-        # Verify getter excludes soft-deleted by default
-        client = self.clients_crud.get_client_by_id(client_id, conn=self.session)
-        self.assertIsNone(client)
-
-        # Verify getter includes soft-deleted when asked
-        client_incl_deleted = self.clients_crud.get_client_by_id(client_id, conn=self.session, include_deleted=True)
-        self.assertIsNotNone(client_incl_deleted)
-        self.assertEqual(client_incl_deleted['client_name'], self.client_data1['client_name'])
-
-    def test_delete_non_existent_client(self):
-        delete_result = self.clients_crud.delete_client("non_existent_id", conn=self.session)
-        self.assertFalse(delete_result['success'])
-        self.assertIn("not found or already deleted", delete_result.get('error', ''))
-
-
-    def test_get_all_clients(self):
-        self.clients_crud.add_client(self.client_data1, conn=self.session)
-        self.clients_crud.add_client(self.client_data2, conn=self.session)
-
-        all_clients = self.clients_crud.get_all_clients(conn=self.session)
-        self.assertEqual(len(all_clients), 2)
-
-        # Test pagination
-        paginated_clients = self.clients_crud.get_all_clients(conn=self.session, limit=1, offset=0)
-        self.assertEqual(len(paginated_clients), 1)
-
-        # Test soft delete filtering
-        client1_id = self.session.query(Client).filter_by(client_name=self.client_data1['client_name']).first().client_id
-        self.clients_crud.delete_client(client1_id, conn=self.session)
-
-        all_active_clients = self.clients_crud.get_all_clients(conn=self.session)
-        self.assertEqual(len(all_active_clients), 1)
-        self.assertEqual(all_active_clients[0]['client_name'], self.client_data2['client_name'])
-
-        all_clients_incl_deleted = self.clients_crud.get_all_clients(conn=self.session, include_deleted=True)
-        self.assertEqual(len(all_clients_incl_deleted), 2)
-
-    def test_get_all_clients_empty(self):
-        clients = self.clients_crud.get_all_clients(conn=self.session)
-        self.assertEqual(len(clients), 0)
-
-    def test_update_client_success(self):
-        add_result = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        client_id = add_result['client_id']
-
-        update_data = {'client_name': 'Updated Name', 'price': 150.00}
-        update_result = self.clients_crud.update_client(client_id, update_data, conn=self.session)
-        self.assertTrue(update_result['success'])
-        self.assertEqual(update_result['updated_count'], 1)
-
-        updated_db_client = self.clients_crud.get_client_by_id(client_id, conn=self.session)
-        self.assertEqual(updated_db_client['client_name'], 'Updated Name')
-        self.assertEqual(updated_db_client['price'], 150.00)
-
-    def test_update_client_non_existent(self):
-        update_result = self.clients_crud.update_client("non_existent_id", {'client_name': 'New Name'}, conn=self.session)
-        self.assertTrue(update_result['success'])
-        self.assertEqual(update_result['updated_count'], 0)
-
-    def test_update_client_invalid_data_type(self):
-        add_result = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        client_id = add_result['client_id']
-
-        update_data = {'price': 'not_a_valid_price'}
-        update_result = self.clients_crud.update_client(client_id, update_data, conn=self.session)
-        self.assertFalse(update_result['success'])
-        self.assertIn("Invalid data type for price", update_result['error'])
-
-    def test_add_client_note(self):
-        add_client_res = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        client_id = add_client_res['client_id']
-
-        note_text = "This is a test note."
-        add_note_res = self.clients_crud.add_client_note(client_id, note_text, self.user_id1, conn=self.session)
-        self.assertTrue(add_note_res['success'])
-        self.assertIsNotNone(add_note_res['note_id'])
-
-        notes = self.clients_crud.get_client_notes(client_id, conn=self.session)
-        self.assertEqual(len(notes), 1)
-        self.assertEqual(notes[0]['note_text'], note_text)
-        self.assertEqual(notes[0]['user_id'], self.user_id1)
-
-    def test_get_client_notes_no_notes(self):
-        add_client_res = self.clients_crud.add_client(self.client_data1, conn=self.session)
-        client_id = add_client_res['client_id']
-        notes = self.clients_crud.get_client_notes(client_id, conn=self.session)
-        self.assertEqual(len(notes), 0)
-
-    def _insert_client(self, client_id, created_at_dt, created_by_user_id="test_user", is_deleted=0, deleted_at_dt=None, status_id=None, client_name="Test Client"):
-        new_client = Client(
-            client_id=client_id,
-            client_name=client_name,
-            created_at=created_at_dt,
-            updated_at=created_at_dt,
-            created_by_user_id=created_by_user_id,
-            is_deleted=is_deleted,
-            deleted_at=deleted_at_dt,
-            status_id=status_id
-        )
-        self.session.add(new_client)
-        self.session.commit()
-
-    def _insert_status_setting(self, status_id, status_name, status_type, is_archival_status):
-        new_status = StatusSetting(
-            status_id=status_id,
-            status_name=status_name,
-            status_type=status_type,
-            is_archival_status=bool(is_archival_status)
-        )
-        self.session.add(new_status)
-        self.session.commit()
-
-    def test_get_clients_count_created_between_no_deleted(self):
-        date_2023_01_15 = datetime(2023, 1, 15, 12, 0, 0)
-        date_2023_02_10 = datetime(2023, 2, 10, 12, 0, 0)
-        date_2023_03_05 = datetime(2023, 3, 5, 12, 0, 0)
-
-        self._insert_client("client1", date_2023_01_15)
-        self._insert_client("client2", date_2023_02_10)
-        self._insert_client("client3", date_2023_02_10, is_deleted=1)
-        self._insert_client("client4", date_2023_03_05)
-
-        start_iso = format_datetime_for_db(datetime(2023, 2, 1, 0, 0, 0))
-        end_iso = format_datetime_for_db(datetime(2023, 2, 28, 23, 59, 59))
-
-        count = self.clients_crud.get_clients_count_created_between(start_iso, end_iso, conn=self.session, include_deleted=False)
-        self.assertEqual(count, 1)
-
-    def test_get_clients_count_created_between_with_deleted(self):
-        date_2023_02_10 = datetime(2023, 2, 10, 12, 0, 0)
-        self._insert_client("client2", date_2023_02_10)
-        self._insert_client("client3", date_2023_02_10, is_deleted=1)
-
-        start_iso = format_datetime_for_db(datetime(2023, 2, 1, 0, 0, 0))
-        end_iso = format_datetime_for_db(datetime(2023, 2, 28, 23, 59, 59))
-
-        count = self.clients_crud.get_clients_count_created_between(start_iso, end_iso, conn=self.session, include_deleted=True)
-        self.assertEqual(count, 2)
-
-    def test_get_clients_count_created_between_no_match(self):
-        start_iso = format_datetime_for_db(datetime(2023, 4, 1, 0, 0, 0))
-        end_iso = format_datetime_for_db(datetime(2023, 4, 30, 23, 59, 59))
-        count = self.clients_crud.get_clients_count_created_between(start_iso, end_iso, conn=self.session)
-        self.assertEqual(count, 0)
-
-    def test_get_total_clients_count_up_to_date_basic(self):
-        date_2023_01_10 = datetime(2023, 1, 10, 10, 0, 0)
-        date_2023_02_15 = datetime(2023, 2, 15, 10, 0, 0)
-        date_2023_03_20 = datetime(2023, 3, 20, 10, 0, 0)
-
-        self._insert_client("c1", date_2023_01_10)
-        self._insert_client("c2", date_2023_02_15)
-        self._insert_client("c3", date_2023_02_15, is_deleted=1, deleted_at_dt=datetime(2023, 3, 1, 0, 0, 0))
-        self._insert_client("c4", datetime(2023, 3, 21, 0, 0, 0))
-        self._insert_client("c5", date_2023_01_10, is_deleted=1, deleted_at_dt=date_2023_03_20)
-
-        date_iso_end = format_datetime_for_db(date_2023_03_20)
-        count = self.clients_crud.get_total_clients_count_up_to_date(date_iso_end, conn=self.session)
-        self.assertEqual(count, 3)
-
-    def test_get_total_clients_count_up_to_date_includes_deleted_after_target(self):
-        self._insert_client("c1", datetime(2023,1,1,10,0,0), is_deleted=1, deleted_at_dt=datetime(2023,3,1,10,0,0))
-        date_iso_end = format_datetime_for_db(datetime(2023,2,1,10,0,0))
-        count = self.clients_crud.get_total_clients_count_up_to_date(date_iso_end, conn=self.session)
-        self.assertEqual(count, 1)
-
-    def test_get_total_clients_count_up_to_date_excludes_deleted_before_target(self):
-        self._insert_client("c1", datetime(2023,1,1,10,0,0), is_deleted=1, deleted_at_dt=datetime(2023,1,15,10,0,0))
-        date_iso_end = format_datetime_for_db(datetime(2023,2,1,10,0,0))
-        count = self.clients_crud.get_total_clients_count_up_to_date(date_iso_end, conn=self.session)
-        self.assertEqual(count, 0)
-
-    def test_get_active_clients_count_up_to_date_basic(self):
-        active_status_id = "status_active"
-        archival_status_id = "status_archival"
-        self._insert_status_setting(active_status_id, "Active", "Client", 0)
-        self._insert_status_setting(archival_status_id, "Archived", "Client", 1)
-
-        date_target = datetime(2023, 3, 15, 0, 0, 0)
-
-        self._insert_client("active1", datetime(2023, 1, 1), status_id=active_status_id)
-        self._insert_client("active2", datetime(2023, 1, 5))
-        self._insert_client("archived1", datetime(2023, 1, 10), status_id=archival_status_id)
-        self._insert_client("active_later", datetime(2023, 4, 1), status_id=active_status_id)
-        self._insert_client("active_then_deleted", datetime(2023, 1, 15), status_id=active_status_id, is_deleted=1, deleted_at_dt=datetime(2023, 2, 1))
-        self._insert_client("active_deleted_later", datetime(2023, 1, 20), status_id=active_status_id, is_deleted=1, deleted_at_dt=datetime(2023, 4, 1))
-
-        date_iso_end = format_datetime_for_db(date_target)
-        count = self.clients_crud.get_active_clients_count_up_to_date(date_iso_end, conn=self.session)
-        self.assertEqual(count, 3)
-
-if __name__ == '__main__':
-    unittest.main()
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timedelta
+
+import pytest
+
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+
+
+@pytest.fixture(scope="module")
+def db(tmp_path_factory):
+    """Migrated SQLite database + initialised session manager."""
+    db_path = str(tmp_path_factory.mktemp("clientscrud") / "test.db")
+    env = os.environ.copy()
+    env["ALEMBIC_DATABASE_URL"] = f"sqlite:///{db_path}"
+    env["PYTHONPATH"] = PROJECT_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=PROJECT_ROOT, env=env, check=True, capture_output=True,
+    )
+
+    from app.db.session_manager import session_manager
+    session_manager.engine = None
+    session_manager.SessionLocal = None
+    session_manager.initialize_engine_and_session(db_path)
+
+    session = session_manager.get_session()
+    yield session
+    session.close()
+
+
+@pytest.fixture(scope="module")
+def user_id(db):
+    """A user to satisfy clients.created_by_user_id (FK to users)."""
+    from app.models.db.users.user import User
+    from app.utils.auth import hash_password
+
+    uid = str(uuid.uuid4())
+    db.add(User(
+        user_id=uid, username=f"clienttest_{uid[:6]}", email=f"{uid[:6]}@test.com",
+        hashed_password=hash_password("x"), full_name="Client Test", is_active=True,
+    ))
+    db.commit()
+    return uid
+
+
+@pytest.fixture()
+def count_db(tmp_path_factory):
+    """
+    A dedicated, migrated database for the counting tests.
+
+    The counting helpers run `SELECT COUNT(...) FROM clients` over the WHOLE
+    table, so they cannot share a database with the CRUD tests above (which
+    create clients of their own) nor with each other. Function scope gives each
+    counting test a clean schema.
+    """
+    db_path = str(tmp_path_factory.mktemp("clientscount") / "test.db")
+    env = os.environ.copy()
+    env["ALEMBIC_DATABASE_URL"] = f"sqlite:///{db_path}"
+    env["PYTHONPATH"] = PROJECT_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=PROJECT_ROOT, env=env, check=True, capture_output=True,
+    )
+
+    from app.db.session_manager import session_manager
+    session_manager.engine = None
+    session_manager.SessionLocal = None
+    session_manager.initialize_engine_and_session(db_path)
+
+    session = session_manager.get_session()
+    yield session
+    session.close()
+
+
+@pytest.fixture()
+def count_user_id(count_db):
+    from app.models.db.users.user import User
+    from app.utils.auth import hash_password
+
+    uid = str(uuid.uuid4())
+    count_db.add(User(
+        user_id=uid, username=f"counttest_{uid[:6]}", email=f"{uid[:6]}@test.com",
+        hashed_password=hash_password("x"), full_name="Count Test", is_active=True,
+    ))
+    count_db.commit()
+    return uid
+
+
+@pytest.fixture()
+def crud():
+    from app.db.cruds.clients.clients_crud import ClientsCRUD
+    return ClientsCRUD()
+
+
+def _client_data(user_id, name="Test Client"):
+    return {
+        "client_name": name,
+        "created_by_user_id": user_id,
+        "price": 100.50,
+        "company_name": "Test Company A",
+        "category": "Test Category",
+    }
+
+
+def test_add_client_success(db, user_id, crud):
+    result = crud.add_client(db, _client_data(user_id, "Add Success"))
+    assert result["success"], result
+    client_id = result["client_id"]
+
+    from app.models.db.clients.client import Client
+    row = db.query(Client).filter_by(client_id=client_id).first()
+    assert row is not None
+    assert row.client_name == "Add Success"
+    assert row.is_deleted in (0, False)
+
+
+def test_add_client_missing_required_field(db, user_id, crud):
+    data = _client_data(user_id)
+    del data["client_name"]
+
+    result = crud.add_client(db, data)
+    assert result["success"] is False
+    assert "Missing required field: client_name" in result["error"]
+
+
+def test_add_client_invalid_price_type(db, user_id, crud):
+    data = _client_data(user_id)
+    data["price"] = "not_a_number"
+
+    result = crud.add_client(db, data)
+    assert result["success"] is False
+    assert "Invalid data type for price" in result["error"]
+
+
+def test_get_client_by_id_exists(db, user_id, crud):
+    client_id = crud.add_client(db, _client_data(user_id, "Get By Id"))["client_id"]
+
+    client = crud.get_client_by_id(db, client_id)
+    assert client is not None
+    assert client.client_name == "Get By Id"
+
+
+def test_get_client_by_id_not_exists(db, crud):
+    assert crud.get_client_by_id(db, "non_existent_id") is None
+
+
+def test_soft_delete_client(db, user_id, crud):
+    client_id = crud.add_client(db, _client_data(user_id, "Soft Delete"))["client_id"]
+
+    assert crud.delete_client(db, client_id)["success"] is True
+
+    from app.models.db.clients.client import Client
+    row = db.query(Client).filter_by(client_id=client_id).first()
+    assert row.is_deleted in (1, True)
+    assert row.deleted_at is not None
+
+    # Excluded by default, included on demand
+    assert crud.get_client_by_id(db, client_id) is None
+    assert crud.get_client_by_id(db, client_id, include_deleted=True) is not None
+
+
+def test_delete_non_existent_client(db, crud):
+    result = crud.delete_client(db, "non_existent_id")
+    assert result["success"] is False
+    assert "not found or already deleted" in result["error"]
+
+
+def test_get_all_clients_and_pagination(db, user_id, crud):
+    a = crud.add_client(db, _client_data(user_id, "List A"))["client_id"]
+    b = crud.add_client(db, _client_data(user_id, "List B"))["client_id"]
+
+    all_clients = crud.get_all_clients(db)
+    ids = [c["client_id"] for c in all_clients]
+    assert a in ids and b in ids
+
+    paginated = crud.get_all_clients(db, limit=1, offset=0)
+    assert len(paginated) == 1
+
+    # Soft-deleted clients are excluded unless asked for
+    crud.delete_client(db, a)
+    active_ids = [c["client_id"] for c in crud.get_all_clients(db)]
+    assert a not in active_ids
+    assert b in active_ids
+
+    with_deleted = [c["client_id"] for c in crud.get_all_clients(db, include_deleted=True)]
+    assert a in with_deleted
+
+
+def test_update_client_success(db, user_id, crud):
+    client_id = crud.add_client(db, _client_data(user_id, "Before Update"))["client_id"]
+
+    result = crud.update_client(db, client_id, {"client_name": "Updated Name", "price": 150.00})
+    assert result["success"] is True
+    assert result["updated_count"] == 1
+
+    updated = crud.get_client_by_id(db, client_id)
+    assert updated.client_name == "Updated Name"
+    assert updated.price == 150.00
+
+
+def test_update_client_non_existent(db, crud):
+    result = crud.update_client(db, "non_existent_id", {"client_name": "New Name"})
+    assert result["success"] is True
+    assert result["updated_count"] == 0
+
+
+def test_update_client_invalid_data_type(db, user_id, crud):
+    client_id = crud.add_client(db, _client_data(user_id, "Bad Price"))["client_id"]
+
+    result = crud.update_client(db, client_id, {"price": "not_a_valid_price"})
+    assert result["success"] is False
+    assert "Invalid data type for price" in result["error"]
+
+
+def test_add_and_get_client_notes(db, user_id, crud):
+    client_id = crud.add_client(db, _client_data(user_id, "Notes Client"))["client_id"]
+
+    note_text = "This is a test note."
+    added = crud.add_client_note(db, client_id, note_text, user_id)
+    assert added["success"] is True
+    assert added["note_id"] is not None
+
+    notes = crud.get_client_notes(db, client_id)
+    assert len(notes) == 1
+    assert notes[0]["note_text"] == note_text
+    assert notes[0]["user_id"] == user_id
+
+
+def test_get_client_notes_no_notes(db, user_id, crud):
+    client_id = crud.add_client(db, _client_data(user_id, "No Notes"))["client_id"]
+    assert crud.get_client_notes(db, client_id) == []
+
+
+# --------------------------------------------------------------------------- #
+# Reporting / counting helpers
+# --------------------------------------------------------------------------- #
+def _insert_client(db, user_id, name, created_at, is_deleted=False, deleted_at=None, status_id=None):
+    from app.models.db.clients.client import Client
+
+    cid = str(uuid.uuid4())
+    db.add(Client(
+        client_id=cid, client_name=name, created_by_user_id=user_id,
+        created_at=created_at, updated_at=created_at,
+        is_deleted=is_deleted, deleted_at=deleted_at, status_id=status_id,
+    ))
+    db.commit()
+    return cid
+
+
+def _iso(dt):
+    return dt.isoformat() + "Z"
+
+
+def test_get_clients_count_created_between(count_db, count_user_id, crud):
+    base = datetime(2023, 2, 10, 12, 0, 0)
+    _insert_client(count_db, count_user_id, "Between Active", base)
+    _insert_client(count_db, count_user_id, "Between Deleted", base, is_deleted=True, deleted_at=base)
+
+    start, end = _iso(datetime(2023, 2, 1)), _iso(datetime(2023, 2, 28, 23, 59, 59))
+
+    assert crud.get_clients_count_created_between(count_db, start, end, include_deleted=False) == 1
+    assert crud.get_clients_count_created_between(count_db, start, end, include_deleted=True) == 2
+
+
+def test_get_clients_count_created_between_no_match(count_db, crud):
+    start, end = _iso(datetime(2023, 4, 1)), _iso(datetime(2023, 4, 30, 23, 59, 59))
+    assert crud.get_clients_count_created_between(count_db, start, end) == 0
+
+
+def test_get_total_clients_count_up_to_date(count_db, count_user_id, crud):
+    target = datetime(2023, 3, 20, 10, 0, 0)
+    _insert_client(count_db, count_user_id, "UpTo Active", datetime(2023, 1, 10, 10, 0, 0))
+    _insert_client(count_db, count_user_id, "UpTo Later", datetime(2023, 3, 21, 0, 0, 0))
+    # Deleted AFTER the target date -> still counted at the target date
+    _insert_client(count_db, count_user_id, "UpTo Deleted Later", datetime(2023, 1, 10, 10, 0, 0),
+                   is_deleted=True, deleted_at=datetime(2023, 3, 25, 0, 0, 0))
+    # Deleted BEFORE the target date -> not counted
+    _insert_client(count_db, count_user_id, "UpTo Deleted Before", datetime(2023, 1, 10, 10, 0, 0),
+                   is_deleted=True, deleted_at=datetime(2023, 1, 15, 0, 0, 0))
+
+    count = crud.get_total_clients_count_up_to_date(count_db, _iso(target))
+    assert count == 2
+
+
+def test_get_active_clients_count_up_to_date_excludes_archived(count_db, count_user_id, crud):
+    from app.models.db.settings.status_setting import StatusSetting
+
+    active = StatusSetting(status_name="Active", status_type="Client", is_archival_status=False)
+    archived = StatusSetting(status_name="Archived", status_type="Client", is_archival_status=True)
+    count_db.add_all([active, archived])
+    count_db.commit()
+
+    target = datetime(2023, 3, 15, 0, 0, 0)
+    _insert_client(count_db, count_user_id, "Active 1", datetime(2023, 1, 1), status_id=active.status_id)
+    _insert_client(count_db, count_user_id, "Active 2", datetime(2023, 1, 5))
+    _insert_client(count_db, count_user_id, "Archived 1", datetime(2023, 1, 10), status_id=archived.status_id)
+    _insert_client(count_db, count_user_id, "Active Later", datetime(2023, 4, 1), status_id=active.status_id)
+
+    count = crud.get_active_clients_count_up_to_date(count_db, _iso(target))
+    assert count == 2

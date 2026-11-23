@@ -98,6 +98,13 @@ class ProductionStepUpdate(BaseModel):
     task_name: Optional[str] = None
     description: Optional[str] = None
     status_id: Optional[int] = None
+    # Convenience aliases used by the production screens: `status` is the
+    # status NAME (e.g. "En cours") and `progress` is a 0-100 percentage that
+    # is stored on the parent order. Without them the UI's natural payload
+    # ({"status": "En cours", "progress": 50}) was rejected with
+    # "No field to update".
+    status: Optional[str] = Field(default=None, description="Status name, e.g. 'En cours'")
+    progress: Optional[int] = Field(default=None, ge=0, le=100, description="Order progress percentage")
     assignee_team_member_id: Optional[int] = None
     reporter_team_member_id: Optional[int] = None
     due_date: Optional[str] = None
@@ -121,6 +128,24 @@ def _require_project(db: Session, project_id: str) -> dict:
     if not project:
         raise HTTPException(status_code=404, detail=f"Production order '{project_id}' not found")
     return project
+
+
+def _default_step_status_id() -> Optional[int]:
+    """
+    The 'A faire' status for production steps, so a new step is never created
+    with a NULL status (the production screens cannot render such a step).
+    """
+    for name in ("A faire", "À faire", "Planning"):
+        found = status_settings_crud.get_status_setting_by_name(name, "Task")
+        if found:
+            return found["status_id"]
+    return None
+
+
+def _resolve_step_status_id(status_name: str) -> Optional[int]:
+    """Maps a status NAME (as sent by the UI) to its status_id for steps."""
+    found = status_settings_crud.get_status_setting_by_name(status_name, "Task")
+    return found["status_id"] if found else None
 
 
 # --------------------------------------------------------------------------- #
@@ -169,8 +194,12 @@ async def create_production_order(
         raise HTTPException(status_code=400, detail="Could not create the production order")
 
     created_steps = []
+    default_step_status = _default_step_status_id()
     for step_name in (payload.steps or []):
-        task_id = tasks_crud.add_task({"project_id": project_id, "task_name": step_name})
+        step_data = {"project_id": project_id, "task_name": step_name}
+        if default_step_status:
+            step_data["status_id"] = default_step_status
+        task_id = tasks_crud.add_task(step_data)
         if task_id:
             created_steps.append({"task_id": task_id, "task_name": step_name})
 
@@ -259,6 +288,10 @@ async def add_production_step(
     _require_project(db, project_id)
     task_data = payload.model_dump(exclude_none=True)
     task_data["project_id"] = project_id
+    if not task_data.get("status_id"):
+        default_status = _default_step_status_id()
+        if default_status:
+            task_data["status_id"] = default_status
     task_id = tasks_crud.add_task(task_data)
     if not task_id:
         raise HTTPException(status_code=400, detail="Could not add the production step")
@@ -269,14 +302,41 @@ async def add_production_step(
 async def update_production_step(
     task_id: int,
     payload: ProductionStepUpdate,
+    db: Session = Depends(get_db),
     current_user: UserInDB = Depends(get_current_active_user),
 ):
     data = payload.model_dump(exclude_none=True)
-    if not data:
+
+    # `status` (a name) is translated to the real status_id of a step.
+    status_name = data.pop("status", None)
+    if status_name and not data.get("status_id"):
+        resolved = _resolve_step_status_id(status_name)
+        if resolved is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Unknown production step status '{status_name}'",
+            )
+        data["status_id"] = resolved
+
+    # `progress` belongs to the parent order, not to the step row.
+    progress = data.pop("progress", None)
+
+    if not data and progress is None:
         raise HTTPException(status_code=400, detail="No field to update")
-    if not tasks_crud.update_task(task_id, data):
+
+    if data and not tasks_crud.update_task(task_id, data):
         raise HTTPException(status_code=404, detail=f"Production step {task_id} not found or unchanged")
-    return {"task_id": task_id, "updated": list(data.keys())}
+
+    if progress is not None:
+        step = tasks_crud.get_task_by_id(task_id)
+        if not step:
+            raise HTTPException(status_code=404, detail=f"Production step {task_id} not found")
+        projects_crud.update_project(db, step["project_id"], {"progress_percentage": progress})
+
+    updated = list(data.keys())
+    if progress is not None:
+        updated.append("progress")
+    return {"task_id": task_id, "updated": updated}
 
 
 @router.delete("/steps/{task_id}", summary="Delete a production step")

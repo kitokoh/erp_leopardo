@@ -55,7 +55,7 @@ class InternalStockItemsCRUD:
                 return {'success': False, 'error': 'custom_fields must be a dictionary or a JSON string.'}
 
         sql = """
-            INSERT INTO InternalStockItems (
+            INSERT INTO internal_stock_items (
                 item_id, item_name, item_code, description, category, manufacturer,
                 supplier, unit_of_measure, current_stock_level, custom_fields,
                 is_deleted, deleted_at, created_at, updated_at
@@ -106,7 +106,7 @@ class InternalStockItemsCRUD:
             Returns None on error as well, with error logged.
         """
         cursor = conn.cursor()
-        sql = "SELECT * FROM InternalStockItems WHERE item_id = ?"
+        sql = "SELECT * FROM internal_stock_items WHERE item_id = ?"
         params = [item_id]
         if not include_deleted:
             sql += " AND is_deleted = 0"
@@ -142,7 +142,7 @@ class InternalStockItemsCRUD:
             A dictionary representing the item if found, otherwise None.
         """
         cursor = conn.cursor()
-        sql = "SELECT * FROM InternalStockItems WHERE item_code = ?"
+        sql = "SELECT * FROM internal_stock_items WHERE item_code = ?"
         params = [item_code]
         if not include_deleted:
             sql += " AND is_deleted = 0"
@@ -182,7 +182,7 @@ class InternalStockItemsCRUD:
             Returns an empty list if no items match or an error occurs.
         """
         cursor = conn.cursor()
-        sql = "SELECT * FROM InternalStockItems"
+        sql = "SELECT * FROM internal_stock_items"
         where_clauses = []
         params = []
 
@@ -284,7 +284,7 @@ class InternalStockItemsCRUD:
         values.append(current_time)
         values.append(item_id)
 
-        sql = f"UPDATE InternalStockItems SET {', '.join(fields_to_update)} WHERE item_id = ?"
+        sql = f"UPDATE internal_stock_items SET {', '.join(fields_to_update)} WHERE item_id = ?"
 
         try:
             cursor.execute(sql, tuple(values))
@@ -342,7 +342,7 @@ class InternalStockItemsCRUD:
             The total count of items, or 0 if an error occurs.
         """
         cursor = conn.cursor()
-        sql = "SELECT COUNT(*) FROM InternalStockItems"
+        sql = "SELECT COUNT(*) FROM internal_stock_items"
         if not include_deleted:
             sql += " WHERE is_deleted = 0"
 

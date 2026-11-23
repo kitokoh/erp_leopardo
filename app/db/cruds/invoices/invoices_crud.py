@@ -55,7 +55,7 @@ def add_invoice(invoice_data: dict) -> str | None:
             return None
 
     sql = """
-    INSERT INTO Invoices (
+    INSERT INTO invoices (
         invoice_id, client_id, project_id, document_id, invoice_number,
         issue_date, due_date, total_amount, currency, payment_status,
         payment_date, payment_method, transaction_id, notes, created_at, updated_at
@@ -99,7 +99,7 @@ def get_invoice_by_id(invoice_id: str) -> dict | None:
     """
     conn = _get_db_connection()
     cursor = conn.cursor()
-    sql = "SELECT * FROM Invoices WHERE invoice_id = ?"
+    sql = "SELECT * FROM invoices WHERE invoice_id = ?"
     try:
         cursor.execute(sql, (invoice_id,))
         invoice = cursor.fetchone()
@@ -122,7 +122,7 @@ def get_invoices_by_client_id(client_id: str) -> list[dict]:
     """
     conn = _get_db_connection()
     cursor = conn.cursor()
-    sql = "SELECT * FROM Invoices WHERE client_id = ? ORDER BY issue_date DESC"
+    sql = "SELECT * FROM invoices WHERE client_id = ? ORDER BY issue_date DESC"
     try:
         cursor.execute(sql, (client_id,))
         invoices = cursor.fetchall()
@@ -145,7 +145,7 @@ def get_invoices_by_project_id(project_id: str) -> list[dict]:
     """
     conn = _get_db_connection()
     cursor = conn.cursor()
-    sql = "SELECT * FROM Invoices WHERE project_id = ? ORDER BY issue_date DESC"
+    sql = "SELECT * FROM invoices WHERE project_id = ? ORDER BY issue_date DESC"
     try:
         cursor.execute(sql, (project_id,))
         invoices = cursor.fetchall()
@@ -192,7 +192,7 @@ def update_invoice(invoice_id: str, update_data: dict) -> bool:
         return False
 
     fields.append("updated_at = CURRENT_TIMESTAMP")
-    sql = f"UPDATE Invoices SET {', '.join(fields)} WHERE invoice_id = ?"
+    sql = f"UPDATE invoices SET {', '.join(fields)} WHERE invoice_id = ?"
     values.append(invoice_id)
 
     try:
@@ -218,7 +218,7 @@ def delete_invoice(invoice_id: str) -> bool:
     """
     conn = _get_db_connection()
     cursor = conn.cursor()
-    sql = "DELETE FROM Invoices WHERE invoice_id = ?"
+    sql = "DELETE FROM invoices WHERE invoice_id = ?"
     try:
         cursor.execute(sql, (invoice_id,))
         conn.commit()
@@ -250,7 +250,7 @@ def list_all_invoices(filters: dict = None, sort_by: str = None, limit: int = No
     conn = _get_db_connection()
     cursor = conn.cursor()
 
-    base_sql = "SELECT * FROM Invoices"
+    base_sql = "SELECT * FROM invoices"
     where_clauses = []
     params = []
 

@@ -35,7 +35,7 @@ def add_sav_ticket(ticket_data: dict, conn: sqlite3.Connection = None) -> str | 
     now_iso = datetime.now(timezone.utc).isoformat()
 
     sql = """
-    INSERT INTO SAVTickets (
+    INSERT INTO sav_tickets (
         ticket_id, client_id, client_project_product_id, issue_description,
         status_id, assigned_technician_id, opened_at, created_by_user_id
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -76,14 +76,14 @@ def get_sav_ticket_by_id(ticket_id: str, conn: sqlite3.Connection = None) -> dic
         ss.color_hex AS status_color,
         u_creator.full_name AS creator_name,
         u_tech.full_name AS technician_name
-    FROM SAVTickets st
-    JOIN Clients c ON st.client_id = c.client_id
-    LEFT JOIN ClientProjectProducts cpp ON st.client_project_product_id = cpp.client_project_product_id
-    LEFT JOIN Products p ON cpp.product_id = p.product_id
-    LEFT JOIN StatusSettings ss ON st.status_id = ss.status_id AND ss.status_type = 'SAVTicket'
-    LEFT JOIN Users u_creator ON st.created_by_user_id = u_creator.user_id
-    LEFT JOIN TeamMembers tm_tech ON st.assigned_technician_id = tm_tech.team_member_id
-    LEFT JOIN Users u_tech ON tm_tech.user_id = u_tech.user_id
+    FROM sav_tickets st
+    JOIN clients c ON st.client_id = c.client_id
+    LEFT JOIN client_project_products cpp ON st.client_project_product_id = cpp.client_project_product_id
+    LEFT JOIN products p ON cpp.product_id = p.product_id
+    LEFT JOIN status_settings ss ON st.status_id = ss.status_id AND ss.status_type = 'SAVTicket'
+    LEFT JOIN users u_creator ON st.created_by_user_id = u_creator.user_id
+    LEFT JOIN team_members tm_tech ON st.assigned_technician_id = tm_tech.team_member_id
+    LEFT JOIN users u_tech ON tm_tech.user_id = u_tech.user_id
     WHERE st.ticket_id = ?
     """
     # Note: Join with TeamMembers then Users for technician_name.
@@ -118,18 +118,18 @@ def get_sav_tickets_for_client(client_id: str, conn: sqlite3.Connection = None) 
         p.product_name AS linked_product_name,  -- Fetched via JOIN
         ss.status_name AS status_name,          -- Fetched via JOIN
         u_tech.full_name AS technician_name     -- Fetched via JOIN (adjust if tech ID is Users.user_id)
-    FROM SAVTickets st
-    LEFT JOIN ClientProjectProducts cpp ON st.client_project_product_id = cpp.client_project_product_id
-    LEFT JOIN Products p ON cpp.product_id = p.product_id
-    LEFT JOIN StatusSettings ss ON st.status_id = ss.status_id AND ss.status_type = 'SAVTicket'
-    LEFT JOIN TeamMembers tm_tech ON st.assigned_technician_id = tm_tech.team_member_id
-    LEFT JOIN Users u_tech ON tm_tech.user_id = u_tech.user_id
+    FROM sav_tickets st
+    LEFT JOIN client_project_products cpp ON st.client_project_product_id = cpp.client_project_product_id
+    LEFT JOIN products p ON cpp.product_id = p.product_id
+    LEFT JOIN status_settings ss ON st.status_id = ss.status_id AND ss.status_type = 'SAVTicket'
+    LEFT JOIN team_members tm_tech ON st.assigned_technician_id = tm_tech.team_member_id
+    LEFT JOIN users u_tech ON tm_tech.user_id = u_tech.user_id
     WHERE st.client_id = ?
     ORDER BY st.opened_at DESC
     """
     # Adjust join for technician_name if assigned_technician_id refers directly to Users table user_id.
     # If assigned_technician_id is Users.user_id:
-    # LEFT JOIN Users u_tech ON st.assigned_technician_id = u_tech.user_id
+    # LEFT JOIN users u_tech ON st.assigned_technician_id = u_tech.user_id
     try:
         cursor = conn.cursor()
         cursor.execute(sql, (client_id,))
@@ -200,7 +200,7 @@ def update_sav_ticket(ticket_id: str, update_data: dict, conn: sqlite3.Connectio
         logger.info(f"No valid fields to update for SAV ticket {ticket_id}")
         return False
 
-    sql = f"UPDATE SAVTickets SET {', '.join(fields_to_update)} WHERE ticket_id = ?"
+    sql = f"UPDATE sav_tickets SET {', '.join(fields_to_update)} WHERE ticket_id = ?"
     params.append(ticket_id)
 
     try:

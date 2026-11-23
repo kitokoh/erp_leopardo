@@ -90,8 +90,8 @@ def get_assigned_agents_for_client_order(
             mta.name AS agent_name, mta.email AS agent_email, mta.phone_number AS agent_phone, mta.agent_type,
             p.project_name
         FROM {TABLE_NAME} coma
-        JOIN MoneyTransferAgents mta ON coma.agent_id = mta.agent_id
-        LEFT JOIN Projects p ON coma.order_id = p.project_id
+        JOIN money_transfer_agents mta ON coma.agent_id = mta.agent_id
+        LEFT JOIN projects p ON coma.order_id = p.project_id
         WHERE coma.client_id = ? AND coma.order_id = ?
     """
     params = [client_id, order_id]
@@ -130,8 +130,8 @@ def get_assigned_agents_for_client(
             mta.name AS agent_name, mta.email AS agent_email, mta.phone_number AS agent_phone, mta.agent_type,
             p.project_name
         FROM {TABLE_NAME} coma
-        JOIN MoneyTransferAgents mta ON coma.agent_id = mta.agent_id
-        LEFT JOIN Projects p ON coma.order_id = p.project_id
+        JOIN money_transfer_agents mta ON coma.agent_id = mta.agent_id
+        LEFT JOIN projects p ON coma.order_id = p.project_id
         WHERE coma.client_id = ?
     """
     params = [client_id]

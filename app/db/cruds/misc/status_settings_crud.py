@@ -148,7 +148,15 @@ def add_status_setting(status_name: str, status_type: str, color_hex: str = None
         else:
             # It's a SQLAlchemy connection, which can handle TextClause directly
             result = conn.execute(sql_query, params)
-        if not conn_is_external:
+        # NOTE: this used to commit only when the connection was created here
+        # (`if not conn_is_external`). Callers that pass their own session --
+        # the API lifespan seeder, the production router -- therefore got a
+        # "success" back while the row was never persisted: the INSERT stayed
+        # in an uncommitted transaction that was rolled back when the session
+        # closed. The caller owns the transaction, so we commit it here; a
+        # caller that wants to batch several inserts can still wrap them in its
+        # own transaction and commit once.
+        if hasattr(conn, 'commit'):
             conn.commit()
 
         last_id = result.lastrowid

@@ -14,6 +14,30 @@ from app.models.db.misc.templates import Template
 from app.models.db.locations.country import Country
 from app.models.db.locations.city import City
 
+
+def _validate_price(value):
+    """
+    Validates the `price` field before it reaches the Float column.
+
+    Returns (ok, error_message). A non-numeric price used to be passed straight
+    to the ORM, which either stored garbage or raised an opaque DB error; the
+    caller now gets a clear, actionable message instead.
+    """
+    if value is None:
+        return True, None
+    if isinstance(value, bool):  # bool is a subclass of int, reject it explicitly
+        return False, "Invalid data type for price: expected a number."
+    if isinstance(value, (int, float)):
+        return True, None
+    if isinstance(value, str):
+        try:
+            float(value)
+            return True, None
+        except (TypeError, ValueError):
+            return False, "Invalid data type for price: expected a number."
+    return False, "Invalid data type for price: expected a number."
+
+
 # --- Clients CRUD ---
 class ClientsCRUD(GenericCRUD):
     """
@@ -44,6 +68,11 @@ class ClientsCRUD(GenericCRUD):
             if not data.get(field):
                 self.logger.error(f"Missing required field: {field}")
                 return {'success': False, 'error': f"Missing required field: {field}"}
+
+        price_ok, price_error = _validate_price(data.get('price'))
+        if not price_ok:
+            self.logger.error(price_error)
+            return {'success': False, 'error': price_error}
 
         new_id = str(uuid.uuid4())
         folder_path = self.create_client_folder(new_id, data.get('client_name'))
@@ -234,6 +263,12 @@ class ClientsCRUD(GenericCRUD):
             return {'success': False, 'error': "Client ID is required for update."}
         if not client_data:
             return {'success': False, 'error': "No data provided for update."}
+
+        if 'price' in client_data:
+            price_ok, price_error = _validate_price(client_data.get('price'))
+            if not price_ok:
+                self.logger.error(price_error)
+                return {'success': False, 'error': price_error}
 
         try:
             client = db.query(Client).filter(Client.client_id == client_id).first()
