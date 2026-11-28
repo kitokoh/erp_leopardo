@@ -38,15 +38,39 @@ from app.db.cruds.users import users_crud
 
 @pytest.fixture(scope="session")
 def db_session() -> Session:
+    """
+    A clean test database for the whole session.
+
+    The previous version relied on ``Base.metadata.drop_all()`` to reset the
+    schema. That call cannot order the tables because ``clients`` and
+    ``templates`` reference each other, and SQLite cannot ALTER around the
+    cycle, so the drop silently left the old tables (and their indexes) behind.
+    The next ``create_all()`` then failed with
+    ``index ix_acc_chart_of_accounts_name already exists`` — which is why the
+    whole suite errored out on a second run.
+
+    Deleting the database file is deterministic and does not depend on the
+    metadata being sortable.
+    """
+    db_path = TEST_SQLALCHEMY_DATABASE_URL[len("sqlite:///"):]
+    # The engine is created at import time, so it may already hold pooled
+    # connections to the previous run's file. Deleting the file without
+    # disposing first leaves those connections pointing at the old inode, and
+    # create_all() then sees the stale schema ("index ... already exists").
+    engine.dispose()
+    if os.path.exists(db_path):
+        os.remove(db_path)
+
     session_manager.initialize(TEST_SQLALCHEMY_DATABASE_URL)
-    Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
     try:
         yield db
     finally:
         db.close()
-        Base.metadata.drop_all(bind=engine)
+        engine.dispose()
+        if os.path.exists(db_path):
+            os.remove(db_path)
 
 from app.utils.auth import hash_password as util_hash_password
 

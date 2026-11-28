@@ -6,8 +6,13 @@ APP_ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # --- Database Settings ---
 DATABASE_NAME = "app_data.db"
-# Place the database inside the 'app' directory for consistency
-DATABASE_PATH = os.path.join(APP_ROOT_DIR, DATABASE_NAME)
+# Place the database inside the 'app' directory for consistency.
+# DATABASE_PATH may be overridden by the environment: `.env.example` documents
+# it, and the API lifespan reads it, but this module used to ignore it. Alembic
+# (which resolves the path from CONFIG) and the API (which read the env var)
+# could therefore migrate one file and serve another, leaving the served
+# database without any table. Both now resolve the same value.
+DATABASE_PATH = os.getenv("DATABASE_PATH") or os.path.join(APP_ROOT_DIR, DATABASE_NAME)
 
 # --- Default Admin User Settings (for initial seeding) ---
 DEFAULT_ADMIN_USERNAME = "admin"

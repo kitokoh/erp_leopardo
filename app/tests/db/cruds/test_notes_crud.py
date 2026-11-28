@@ -1,288 +1,271 @@
-import unittest
-import sqlite3
-import os
+"""
+Tests for ``app/db/cruds/misc/notes_crud.py``.
+
+The previous version built its own schema with PascalCase table names
+(``DefaultDocumentNotes``, ``CommandeDocumentNotes``) and columns the migrations
+never create, then called ``initialize_database()`` with no argument. It could
+not run against the real database at all.
+
+These tests run against a real, migrated SQLite database (Alembic head) and the
+real table names (``default_document_notes``, ``commande_document_notes``,
+``client_documents``).
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/cruds/test_notes_crud.py -q
+"""
+
 import uuid
-from datetime import datetime
 
-# Adjust path to import from the project root
-import sys
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
-
-from app.db.init_schema import initialize_database
-from app.db.connection import get_db_connection
 from app.db.cruds.misc import notes_crud
-from app.db.cruds.clients import client_documents_crud
-from app.db.cruds.invoices import commandes_crud
-
-# Use an in-memory database for testing
-TEST_DB_PATH = ":memory:"
-# TEST_DB_PATH = "test_notes_crud.db" # Use a file for inspection if needed
-
-class TestNotesCrud(unittest.TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        """Set up the database schema once for all tests."""
-        # Override DATABASE_PATH for testing
-        cls.original_db_path = None
-        if 'config' in sys.modules:
-            if hasattr(sys.modules['config'], 'DATABASE_PATH'):
-                cls.original_db_path = sys.modules['config'].DATABASE_PATH
-            sys.modules['config'].DATABASE_PATH = TEST_DB_PATH
-
-        initialize_database()
-
-    @classmethod
-    def tearDownClass(cls):
-        """Restore original DB path and clean up test DB file if created."""
-        if cls.original_db_path and 'config' in sys.modules:
-            sys.modules['config'].DATABASE_PATH = cls.original_db_path
-
-        if TEST_DB_PATH != ":memory:" and os.path.exists(TEST_DB_PATH):
-            os.remove(TEST_DB_PATH)
-
-    def setUp(self):
-        """Set up a clean database connection and cursor for each test."""
-        self.conn = get_db_connection(db_path=TEST_DB_PATH)
-        self.conn.execute("DELETE FROM DefaultDocumentNotes")
-        self.conn.execute("DELETE FROM CommandeDocumentNotes")
-        self.conn.execute("DELETE FROM ClientDocuments")
-        self.conn.execute("DELETE FROM Commandes")
-        # Add other necessary table cleanups if they affect tests
-        self.conn.commit()
-
-    def tearDown(self):
-        """Close the database connection after each test."""
-        if self.conn:
-            self.conn.close()
-
-    # --- DefaultDocumentNotes Tests ---
-    def test_add_and_get_default_document_note(self):
-        note_id = notes_crud.add_default_document_note("proforma", "fr", "Note proforma FR.")
-        self.assertIsNotNone(note_id)
-
-        retrieved_note = notes_crud.get_default_document_note("proforma", "fr")
-        self.assertIsNotNone(retrieved_note)
-        self.assertEqual(retrieved_note['document_type'], "proforma")
-        self.assertEqual(retrieved_note['language_code'], "fr")
-        self.assertEqual(retrieved_note['note_content'], "Note proforma FR.")
-
-        # Test getting non-existent note
-        non_existent = notes_crud.get_default_document_note("invoice", "en")
-        self.assertIsNone(non_existent)
-
-    def test_add_default_document_note_unique_constraint(self):
-        notes_crud.add_default_document_note("proforma", "fr", "Note 1")
-        note_id_duplicate = notes_crud.add_default_document_note("proforma", "fr", "Note 2")
-        self.assertIsNone(note_id_duplicate, "Should not add duplicate (doc_type, lang_code)")
-
-    def test_update_default_document_note(self):
-        note_id = notes_crud.add_default_document_note("proforma", "en", "Original EN note.")
-        self.assertIsNotNone(note_id)
-
-        success = notes_crud.update_default_document_note(note_id, note_content="Updated EN note.")
-        self.assertTrue(success)
-
-        updated_note = notes_crud.get_default_document_note("proforma", "en") # Assuming type/lang didn't change
-        self.assertEqual(updated_note['note_content'], "Updated EN note.")
-        self.assertIsNotNone(updated_note['updated_at'])
-
-        # Test updating non-existent ID
-        success_non_existent = notes_crud.update_default_document_note(99999, note_content="Test")
-        self.assertFalse(success_non_existent)
-
-    def test_delete_default_document_note(self):
-        note_id = notes_crud.add_default_document_note("packing_list", "es", "Lista de empaque.")
-        self.assertIsNotNone(note_id)
-
-        success = notes_crud.delete_default_document_note(note_id)
-        self.assertTrue(success)
-        self.assertIsNone(notes_crud.get_default_document_note("packing_list", "es"))
-
-        success_non_existent = notes_crud.delete_default_document_note(99999)
-        self.assertFalse(success_non_existent)
-
-    def test_list_default_document_notes(self):
-        notes_crud.add_default_document_note("type1", "fr", "Note 1 FR")
-        notes_crud.add_default_document_note("type1", "en", "Note 1 EN")
-        notes_crud.add_default_document_note("type2", "fr", "Note 2 FR")
-
-        all_notes = notes_crud.list_default_document_notes()
-        self.assertEqual(len(all_notes), 3)
-        # Check order if important (by document_type, then language_code)
-        self.assertEqual(all_notes[0]['document_type'], 'type1')
-        self.assertEqual(all_notes[0]['language_code'], 'en') # 'en' comes before 'fr'
-
-    # --- CommandeDocumentNotes Tests ---
-    def _setup_related_data(self):
-        # Helper to create a client document and commande for tests
-        client_id = str(uuid.uuid4()) # Assuming Client table is not strictly needed for these tests
-
-        # Minimal Commande (Order) setup - only if list_commande_document_notes_for_commande is tested here
-        commande_id = str(uuid.uuid4())
-        # We need a status_id for Commande. Fetch or insert a dummy one.
-        # For simplicity, assume a status_id=1 exists or this part is mocked.
-        # This setup can become complex if full FK integrity is enforced and tested.
-        # For now, focusing on notes_crud, so related data setup is minimal.
-
-        # ClientDocument setup
-        doc_id = str(uuid.uuid4())
-        doc_data = {
-            'document_id': doc_id, 'client_id': client_id,
-            'document_name': 'Test Proforma', 'file_name_on_disk': 'test_proforma.pdf',
-            'file_path_relative': 'fr/test_proforma.pdf', 'document_type_generated': 'PROFORMA_PDF',
-            'language_code': 'fr', 'user_id': 'test_user',
-            'commande_id': commande_id # Link to the commande
-        }
-        client_documents_crud.add_client_document(doc_data, conn=self.conn) # Use self.conn
-        return doc_id, commande_id
+from app.tests.db.alembic_db import migrated_sqlite  # noqa: F401 - fixture
 
 
-    def test_add_and_get_commande_document_note(self):
-        doc_id, _ = self._setup_related_data()
-        note_id = notes_crud.add_commande_document_note(doc_id, "Custom note for this doc.", "fr")
-        self.assertIsNotNone(note_id)
+def _unique(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
-        retrieved = notes_crud.get_commande_document_note(doc_id)
-        self.assertIsNotNone(retrieved)
-        self.assertEqual(retrieved['commande_document_id'], doc_id)
-        self.assertEqual(retrieved['note_content'], "Custom note for this doc.")
-        self.assertEqual(retrieved['language_code'], "fr")
 
-    def test_add_commande_document_note_unique_constraint(self):
-        doc_id, _ = self._setup_related_data()
-        notes_crud.add_commande_document_note(doc_id, "Note 1", "fr")
-        note_id_duplicate = notes_crud.add_commande_document_note(doc_id, "Note 2", "fr")
-        self.assertIsNone(note_id_duplicate, "Should not add duplicate for commande_document_id")
+def _create_client_document(conn, document_id, order_identifier=None):
+    """
+    Inserts the ``client_documents`` row a note hangs off.
 
-    def test_update_commande_document_note(self):
-        doc_id, _ = self._setup_related_data()
-        note_id = notes_crud.add_commande_document_note(doc_id, "Original custom note", "fr")
+    ``commande_document_notes.commande_document_id`` is a real foreign key to
+    ``client_documents.document_id``, so a note cannot exist for a document that
+    does not. The old tests never noticed: their hand-built schema had no
+    foreign keys at all.
+    """
+    conn.execute(
+        """
+        INSERT INTO client_documents (document_id, client_id, order_identifier, document_name, created_at)
+        VALUES (?, ?, ?, ?, datetime('now'))
+        """,
+        (document_id, None, order_identifier, "Document.pdf"),
+    )
+    conn.commit()
+    return document_id
 
-        # Update by ID
-        success_by_id = notes_crud.update_commande_document_note(note_id=note_id, note_content="Updated by ID")
-        self.assertTrue(success_by_id)
-        updated1 = notes_crud.get_commande_document_note(doc_id)
-        self.assertEqual(updated1['note_content'], "Updated by ID")
 
-        # Update by commande_document_id
-        success_by_doc_id = notes_crud.update_commande_document_note(commande_document_id=doc_id, note_content="Updated by Doc ID", language_code="en")
-        self.assertTrue(success_by_doc_id)
-        updated2 = notes_crud.get_commande_document_note(doc_id)
-        self.assertEqual(updated2['note_content'], "Updated by Doc ID")
-        self.assertEqual(updated2['language_code'], "en") # Language also updated
+# --------------------------------------------------------------------------- #
+# Default document notes
+# --------------------------------------------------------------------------- #
+def test_add_and_get_default_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    doc_type = _unique("invoice")
 
-    def test_upsert_commande_document_note(self):
-        doc_id, _ = self._setup_related_data()
+    note_id = notes_crud.add_default_document_note(doc_type, "fr", "Paiement à 30 jours.", conn=conn)
+    assert note_id is not None
 
-        # Test insert
-        upsert_id1 = notes_crud.upsert_commande_document_note(doc_id, "First upsert (insert)", "fr")
-        self.assertIsNotNone(upsert_id1)
-        note1 = notes_crud.get_commande_document_note(doc_id)
-        self.assertEqual(note1['note_content'], "First upsert (insert)")
+    note = notes_crud.get_default_document_note(doc_type, "fr", conn=conn)
+    assert note is not None
+    assert note["note_content"] == "Paiement à 30 jours."
+    assert note["document_type"] == doc_type
+    assert note["language_code"] == "fr"
 
-        # Test update
-        upsert_id2 = notes_crud.upsert_commande_document_note(doc_id, "Second upsert (update)", "fr")
-        self.assertIsNotNone(upsert_id2)
-        self.assertEqual(upsert_id1, upsert_id2) # Should be the same DB row ID
-        note2 = notes_crud.get_commande_document_note(doc_id)
-        self.assertEqual(note2['note_content'], "Second upsert (update)")
 
-    def test_delete_commande_document_note(self):
-        doc_id, _ = self._setup_related_data()
-        note_id = notes_crud.add_commande_document_note(doc_id, "To be deleted", "fr")
-        self.assertIsNotNone(note_id)
+def test_add_default_document_note_unique_constraint(migrated_sqlite):
+    conn = migrated_sqlite
+    doc_type = _unique("quote")
 
-        # Delete by note_id
-        success_by_id = notes_crud.delete_commande_document_note(note_id=note_id)
-        self.assertTrue(success_by_id)
-        self.assertIsNone(notes_crud.get_commande_document_note(doc_id))
+    assert notes_crud.add_default_document_note(doc_type, "en", "First.", conn=conn) is not None
+    # (document_type, language_code) is the natural key: the second insert must
+    # be refused, not silently duplicated.
+    assert notes_crud.add_default_document_note(doc_type, "en", "Second.", conn=conn) is None
 
-        # Re-add and delete by commande_document_id
-        notes_crud.add_commande_document_note(doc_id, "To be deleted again", "fr")
-        success_by_doc_id = notes_crud.delete_commande_document_note(commande_document_id=doc_id)
-        self.assertTrue(success_by_doc_id)
-        self.assertIsNone(notes_crud.get_commande_document_note(doc_id))
+    note = notes_crud.get_default_document_note(doc_type, "en", conn=conn)
+    assert note["note_content"] == "First."
 
-    # --- get_effective_document_note Tests ---
-    def test_get_effective_document_note(self):
-        doc_id, _ = self._setup_related_data() # Creates ClientDocument with type PROFORMA_PDF, lang fr
-        doc_type = "PROFORMA_PDF"
-        lang_code = "fr"
 
-        # Scenario 1: Only default note exists
-        notes_crud.add_default_document_note(doc_type, lang_code, "Default French Proforma Note")
-        effective1 = notes_crud.get_effective_document_note(doc_id, doc_type, lang_code)
-        self.assertEqual(effective1, "Default French Proforma Note")
+def test_update_default_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    doc_type = _unique("packing")
 
-        # Scenario 2: Custom note exists (should override default)
-        notes_crud.add_commande_document_note(doc_id, "Custom Note for this specific document", lang_code)
-        effective2 = notes_crud.get_effective_document_note(doc_id, doc_type, lang_code)
-        self.assertEqual(effective2, "Custom Note for this specific document")
+    note_id = notes_crud.add_default_document_note(doc_type, "fr", "Avant.", conn=conn)
+    assert notes_crud.update_default_document_note(note_id, note_content="Après.", conn=conn) is True
 
-        # Scenario 3: No custom, no default for this lang, but default for other lang
-        notes_crud.delete_commande_document_note(commande_document_id=doc_id) # Remove custom
-        notes_crud.add_default_document_note(doc_type, "en", "Default English Proforma Note")
-        effective3 = notes_crud.get_effective_document_note(doc_id, doc_type, "de") # Request German
-        self.assertIsNone(effective3, "Should be None if no specific lang and no fallback logic for lang")
+    note = notes_crud.get_default_document_note(doc_type, "fr", conn=conn)
+    assert note["note_content"] == "Après."
 
-        # Scenario 4: No custom, default for specific lang exists
-        effective4 = notes_crud.get_effective_document_note(doc_id, doc_type, "en")
-        self.assertEqual(effective4, "Default English Proforma Note")
 
-        # Scenario 5: No notes at all
-        notes_crud.delete_default_document_note(notes_crud.get_default_document_note(doc_type, lang_code)['id'])
-        notes_crud.delete_default_document_note(notes_crud.get_default_document_note(doc_type, "en")['id'])
-        effective5 = notes_crud.get_effective_document_note(doc_id, "unknown_type", "xx")
-        self.assertIsNone(effective5)
+def test_delete_default_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    doc_type = _unique("delivery")
 
-    # Test for list_commande_document_notes_for_commande (requires more setup)
-    def test_list_commande_document_notes_for_commande(self):
-        # Setup: 2 commandes, each with some documents, some of which have custom notes.
-        client_id = str(uuid.uuid4())
+    note_id = notes_crud.add_default_document_note(doc_type, "fr", "À supprimer.", conn=conn)
+    assert notes_crud.delete_default_document_note(note_id, conn=conn) is True
+    assert notes_crud.get_default_document_note(doc_type, "fr", conn=conn) is None
 
-        # Commande 1
-        cmd1_id = str(uuid.uuid4())
-        # Assume status_id 1 exists or is not strictly enforced for this test's focus
-        commandes_crud.add_commande({'commande_id': cmd1_id, 'client_id': client_id, 'commande_reference': 'CMD001', 'status_commande_id': 1}, conn=self.conn)
 
-        doc1_cmd1_id = str(uuid.uuid4())
-        client_documents_crud.add_client_document({'document_id': doc1_cmd1_id, 'client_id': client_id, 'commande_id': cmd1_id, 'document_name': 'Doc1Cmd1', 'file_name_on_disk':'d1c1.pdf', 'file_path_relative':'d1c1.pdf'}, conn=self.conn)
-        notes_crud.add_commande_document_note(doc1_cmd1_id, "Note for Doc1 on Cmd1", "fr", conn=self.conn)
+def test_list_default_document_notes(migrated_sqlite):
+    conn = migrated_sqlite
+    first = _unique("list_a")
+    second = _unique("list_b")
+    notes_crud.add_default_document_note(first, "fr", "Note A.", conn=conn)
+    notes_crud.add_default_document_note(second, "en", "Note B.", conn=conn)
 
-        doc2_cmd1_id = str(uuid.uuid4())
-        client_documents_crud.add_client_document({'document_id': doc2_cmd1_id, 'client_id': client_id, 'commande_id': cmd1_id, 'document_name': 'Doc2Cmd1', 'file_name_on_disk':'d2c1.pdf', 'file_path_relative':'d2c1.pdf'}, conn=self.conn)
-        # Doc2 on Cmd1 has no custom note
+    notes = notes_crud.list_default_document_notes(conn=conn)
+    types = {note["document_type"] for note in notes}
+    assert first in types
+    assert second in types
 
-        # Commande 2
-        cmd2_id = str(uuid.uuid4())
-        commandes_crud.add_commande({'commande_id': cmd2_id, 'client_id': client_id, 'commande_reference': 'CMD002', 'status_commande_id': 1}, conn=self.conn)
-        doc1_cmd2_id = str(uuid.uuid4())
-        client_documents_crud.add_client_document({'document_id': doc1_cmd2_id, 'client_id': client_id, 'commande_id': cmd2_id, 'document_name': 'Doc1Cmd2', 'file_name_on_disk':'d1c2.pdf', 'file_path_relative':'d1c2.pdf'}, conn=self.conn)
-        notes_crud.add_commande_document_note(doc1_cmd2_id, "Note for Doc1 on Cmd2", "en", conn=self.conn)
 
-        # Test listing notes for Commande 1
-        cmd1_notes = notes_crud.list_commande_document_notes_for_commande(cmd1_id, conn=self.conn)
-        self.assertEqual(len(cmd1_notes), 1)
-        self.assertEqual(cmd1_notes[0]['commande_document_id'], doc1_cmd1_id)
-        self.assertEqual(cmd1_notes[0]['note_content'], "Note for Doc1 on Cmd1")
+# --------------------------------------------------------------------------- #
+# Order-document notes
+# --------------------------------------------------------------------------- #
+def test_add_and_get_commande_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    document_id = _create_client_document(conn, _unique("doc"))
 
-        # Test listing notes for Commande 2
-        cmd2_notes = notes_crud.list_commande_document_notes_for_commande(cmd2_id, conn=self.conn)
-        self.assertEqual(len(cmd2_notes), 1)
-        self.assertEqual(cmd2_notes[0]['commande_document_id'], doc1_cmd2_id)
+    note_id = notes_crud.add_commande_document_note(document_id, "Note de commande.", "fr", conn=conn)
+    assert note_id is not None
 
-        # Test listing for a commande with no custom notes
-        cmd3_id = str(uuid.uuid4())
-        commandes_crud.add_commande({'commande_id': cmd3_id, 'client_id': client_id, 'commande_reference': 'CMD003', 'status_commande_id': 1}, conn=self.conn)
-        doc1_cmd3_id = str(uuid.uuid4())
-        client_documents_crud.add_client_document({'document_id': doc1_cmd3_id, 'client_id': client_id, 'commande_id': cmd3_id, 'document_name': 'Doc1Cmd3', 'file_name_on_disk':'d1c3.pdf', 'file_path_relative':'d1c3.pdf'}, conn=self.conn)
-        cmd3_notes = notes_crud.list_commande_document_notes_for_commande(cmd3_id, conn=self.conn)
-        self.assertEqual(len(cmd3_notes), 0)
+    note = notes_crud.get_commande_document_note(document_id, conn=conn)
+    assert note is not None
+    assert note["note_content"] == "Note de commande."
 
-if __name__ == '__main__':
-    # Ensure config.DATABASE_PATH is set to TEST_DB_PATH before running tests
-    # This is now handled in setUpClass
-    unittest.main()
+
+def test_add_commande_document_note_unique_constraint(migrated_sqlite):
+    conn = migrated_sqlite
+    document_id = _create_client_document(conn, _unique("doc"))
+
+    assert notes_crud.add_commande_document_note(document_id, "Première.", "fr", conn=conn) is not None
+    # One note per order document.
+    assert notes_crud.add_commande_document_note(document_id, "Deuxième.", "fr", conn=conn) is None
+
+
+def test_update_commande_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    document_id = _create_client_document(conn, _unique("doc"))
+
+    note_id = notes_crud.add_commande_document_note(document_id, "Avant.", "fr", conn=conn)
+    assert notes_crud.update_commande_document_note(note_id=note_id, note_content="Après.", conn=conn) is True
+
+    note = notes_crud.get_commande_document_note(document_id, conn=conn)
+    assert note["note_content"] == "Après."
+
+
+def test_upsert_commande_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    document_id = _create_client_document(conn, _unique("doc"))
+
+    first_id = notes_crud.upsert_commande_document_note(document_id, "Version 1.", "fr", conn=conn)
+    assert first_id is not None
+
+    second_id = notes_crud.upsert_commande_document_note(document_id, "Version 2.", "fr", conn=conn)
+    # An upsert replaces the row, it does not add a second one.
+    assert second_id == first_id
+
+    note = notes_crud.get_commande_document_note(document_id, conn=conn)
+    assert note["note_content"] == "Version 2."
+
+
+def test_delete_commande_document_note(migrated_sqlite):
+    conn = migrated_sqlite
+    document_id = _create_client_document(conn, _unique("doc"))
+
+    notes_crud.add_commande_document_note(document_id, "À supprimer.", "fr", conn=conn)
+    assert notes_crud.delete_commande_document_note(commande_document_id=document_id, conn=conn) is True
+    assert notes_crud.get_commande_document_note(document_id, conn=conn) is None
+
+
+def test_get_effective_document_note_prefers_the_order_note(migrated_sqlite):
+    conn = migrated_sqlite
+    doc_type = _unique("invoice")
+    document_id = _create_client_document(conn, _unique("doc"))
+
+    notes_crud.add_default_document_note(doc_type, "fr", "Note par défaut.", conn=conn)
+    notes_crud.add_commande_document_note(document_id, "Note spécifique.", "fr", conn=conn)
+
+    effective = notes_crud.get_effective_document_note(document_id, doc_type, "fr", conn=conn)
+    assert effective == "Note spécifique."
+
+
+def test_get_effective_document_note_falls_back_to_the_default(migrated_sqlite):
+    conn = migrated_sqlite
+    doc_type = _unique("invoice")
+
+    notes_crud.add_default_document_note(doc_type, "fr", "Note par défaut.", conn=conn)
+
+    effective = notes_crud.get_effective_document_note(
+        _create_client_document(conn, _unique("doc")), doc_type, "fr", conn=conn
+    )
+    assert effective == "Note par défaut."
+
+
+def test_get_effective_document_note_returns_none_when_nothing_is_set(migrated_sqlite):
+    conn = migrated_sqlite
+    assert notes_crud.get_effective_document_note(
+        _create_client_document(conn, _unique("doc")), _unique("type"), "fr", conn=conn
+    ) is None
+
+
+def test_list_commande_document_notes_for_commande(migrated_sqlite):
+    """
+    The listing joins ``client_documents`` on ``order_identifier``.
+
+    It used to join on ``cd.commande_id``, a column that does not exist, so the
+    query raised and the error was swallowed into an empty list: the listing
+    always looked empty.
+    """
+    conn = migrated_sqlite
+    order_identifier = _unique("order")
+    document_id = _unique("doc")
+
+    _create_client_document(conn, document_id, order_identifier=order_identifier)
+    notes_crud.add_commande_document_note(document_id, "Note liée à la commande.", "fr", conn=conn)
+
+    notes = notes_crud.list_commande_document_notes_for_commande(order_identifier, conn=conn)
+    assert len(notes) == 1
+    assert notes[0]["note_content"] == "Note liée à la commande."
+
+
+def test_list_commande_document_notes_for_unknown_commande(migrated_sqlite):
+    conn = migrated_sqlite
+    assert notes_crud.list_commande_document_notes_for_commande(_unique("nope"), conn=conn) == []
+
+
+# --------------------------------------------------------------------------- #
+# SQL pagination of the default-note listing
+# --------------------------------------------------------------------------- #
+def test_list_default_document_notes_paginates_in_sql(migrated_sqlite):
+    conn = migrated_sqlite
+    marker = _unique("page")
+    for index in range(3):
+        notes_crud.add_default_document_note(f"{marker}_{index}", "fr", f"Note {index}.", conn=conn)
+
+    first_page = notes_crud.list_default_document_notes(
+        filters={"search": marker}, limit=2, offset=0, conn=conn
+    )
+    assert len(first_page) == 2
+
+    second_page = notes_crud.list_default_document_notes(
+        filters={"search": marker}, limit=2, offset=2, conn=conn
+    )
+    assert len(second_page) == 1
+    # The two pages must not overlap.
+    assert {row["id"] for row in first_page}.isdisjoint({row["id"] for row in second_page})
+
+
+def test_count_default_document_notes_uses_the_same_predicate(migrated_sqlite):
+    conn = migrated_sqlite
+    marker = _unique("count")
+    for index in range(3):
+        notes_crud.add_default_document_note(f"{marker}_{index}", "fr", f"Note {index}.", conn=conn)
+
+    total = notes_crud.count_default_document_notes(filters={"search": marker}, conn=conn)
+    assert total == 3
+
+    page = notes_crud.list_default_document_notes(filters={"search": marker}, limit=2, conn=conn)
+    assert len(page) == 2
+    assert total > len(page)
+
+
+def test_list_default_document_notes_filters_by_language(migrated_sqlite):
+    conn = migrated_sqlite
+    marker = _unique("lang")
+    notes_crud.add_default_document_note(f"{marker}_fr", "fr", "Note FR.", conn=conn)
+    notes_crud.add_default_document_note(f"{marker}_en", "en", "Note EN.", conn=conn)
+
+    french = notes_crud.list_default_document_notes(
+        filters={"search": marker, "language_code": "fr"}, conn=conn
+    )
+    assert len(french) == 1
+    assert french[0]["language_code"] == "fr"

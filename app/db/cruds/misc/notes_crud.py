@@ -109,17 +109,93 @@ def delete_default_document_note(note_id: int, conn: sqlite3.Connection = None) 
         return False
 
 @_manage_conn
-def list_default_document_notes(conn: sqlite3.Connection = None) -> list[dict]:
-    """Lists all default document notes."""
-    sql = "SELECT * FROM default_document_notes ORDER BY document_type, language_code"
+def list_default_document_notes(
+    filters: dict = None,
+    limit: int = None,
+    offset: int = 0,
+    conn: sqlite3.Connection = None,
+) -> list[dict]:
+    """
+    Lists default document notes, filtered and paginated **in SQL**.
+
+    The filters and the page window are part of the query (``WHERE`` /
+    ``LIMIT`` / ``OFFSET``), so a large note set costs one page of rows instead
+    of loading the whole table and slicing it in Python.
+
+    Supported filter keys: ``document_type`` (exact), ``language_code`` (exact),
+    ``search`` (case-insensitive match on the content or the document type).
+    """
+    sql = "SELECT * FROM default_document_notes"
+    where_clauses: list[str] = []
+    params: list = []
+
+    if filters:
+        if filters.get("document_type"):
+            where_clauses.append("document_type = ?")
+            params.append(filters["document_type"])
+        if filters.get("language_code"):
+            where_clauses.append("language_code = ?")
+            params.append(filters["language_code"])
+        if filters.get("search") and not str(filters["search"]).isspace():
+            pattern = f"%{str(filters['search']).lower()}%"
+            where_clauses.append("(LOWER(note_content) LIKE ? OR LOWER(document_type) LIKE ?)")
+            params.extend([pattern, pattern])
+
+    if where_clauses:
+        sql += " WHERE " + " AND ".join(where_clauses)
+
+    sql += " ORDER BY document_type, language_code"
+
+    if limit is not None:
+        sql += " LIMIT ?"
+        params.append(limit)
+        if offset:
+            sql += " OFFSET ?"
+            params.append(offset)
+    elif offset:
+        # SQLite needs a LIMIT before an OFFSET; -1 means "no limit".
+        sql += " LIMIT -1 OFFSET ?"
+        params.append(offset)
+
     try:
         cursor = conn.cursor()
-        cursor.execute(sql)
+        cursor.execute(sql, tuple(params))
         rows = cursor.fetchall()
         return [dict(row) for row in rows]
     except sqlite3.Error as e:
         logging.error(f"Database error listing default document notes: {e}", exc_info=True)
         return []
+
+
+@_manage_conn
+def count_default_document_notes(filters: dict = None, conn: sqlite3.Connection = None) -> int:
+    """Counts the default notes matching ``filters`` (``COUNT(*)`` in SQL)."""
+    sql = "SELECT COUNT(*) FROM default_document_notes"
+    where_clauses: list[str] = []
+    params: list = []
+
+    if filters:
+        if filters.get("document_type"):
+            where_clauses.append("document_type = ?")
+            params.append(filters["document_type"])
+        if filters.get("language_code"):
+            where_clauses.append("language_code = ?")
+            params.append(filters["language_code"])
+        if filters.get("search") and not str(filters["search"]).isspace():
+            pattern = f"%{str(filters['search']).lower()}%"
+            where_clauses.append("(LOWER(note_content) LIKE ? OR LOWER(document_type) LIKE ?)")
+            params.extend([pattern, pattern])
+
+    if where_clauses:
+        sql += " WHERE " + " AND ".join(where_clauses)
+
+    try:
+        cursor = conn.cursor()
+        cursor.execute(sql, tuple(params))
+        return cursor.fetchone()[0]
+    except sqlite3.Error as e:
+        logging.error(f"Database error counting default document notes: {e}", exc_info=True)
+        return 0
 
 # --- CommandeDocumentNotes CRUD ---
 
@@ -287,11 +363,15 @@ def list_commande_document_notes_for_commande(commande_id: str, conn: sqlite3.Co
     # This function might be complex if commande_document_id is not directly linkable to a main commande_id without joins.
     # The current CommandeDocumentNotes table links via 'commande_document_id' which is assumed to be ClientDocuments.document_id.
     # We need to find ClientDocuments that belong to the given 'commande_id'.
+    # ``client_documents`` has no ``commande_id`` column: the link to an order is
+    # ``order_identifier``. The previous join therefore raised
+    # ``no such column: cd.commande_id`` on every call, and the error was
+    # swallowed into an empty list — the listing always looked empty.
     sql = """
         SELECT cdn.*
         FROM commande_document_notes cdn
         JOIN client_documents cd ON cdn.commande_document_id = cd.document_id
-        WHERE cd.commande_id = ?
+        WHERE cd.order_identifier = ?
         ORDER BY cdn.created_at DESC
     """
     # If ClientDocuments.commande_id is not reliable or doesn't exist, this query needs adjustment.

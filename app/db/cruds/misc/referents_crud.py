@@ -74,7 +74,13 @@ class ReferentsCRUD(GenericCRUD):
         Returns:
             dict | None: A dictionary representing the referent if found, otherwise None.
         """
-        return self._get_by_id(referent_id, conn)
+        # ``ReferentsCRUD`` does not inherit ``GenericCRUD``, so there is no
+        # ``self._get_by_id``: the call raised ``AttributeError`` on every read,
+        # which the caller saw as "referent not found".
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM referents WHERE referent_id = ?", (referent_id,))
+        row = cursor.fetchone()
+        return dict(row) if row else None
 
     @_manage_conn
     def get_referent_by_client_id(self, client_id: str, conn: sqlite3.Connection = None, include_inactive: bool = False) -> dict | None:
@@ -234,7 +240,15 @@ class ReferentsCRUD(GenericCRUD):
         Returns:
             bool: True if deletion was successful, False otherwise.
         """
-        return self._delete(referent_id, conn=conn)
+        # Same as above: no ``self._delete`` exists on this class, so deleting a
+        # referent raised ``AttributeError`` and never removed anything.
+        try:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM referents WHERE referent_id = ?", (referent_id,))
+            return cursor.rowcount > 0
+        except sqlite3.Error as e:
+            logger.error(f"Failed to delete referent '{referent_id}': {e}", exc_info=True)
+            return False
 
 referents_crud_instance = ReferentsCRUD()
 

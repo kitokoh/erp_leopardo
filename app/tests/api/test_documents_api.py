@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from app.api.main import app as fastapi_app
 from app.db.cruds.users import users_crud, permissions_crud, role_permissions_crud
-from db.session_manager import Base
+from app.db.session_manager import Base
 from app.core.config import CONFIG
 from app.db.session_manager import get_db as get_db_session
 import app.db.import_all_models

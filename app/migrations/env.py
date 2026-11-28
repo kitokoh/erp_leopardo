@@ -56,7 +56,7 @@ from app.models.db.misc import (
 from app.models.db.orders import commande, commandedocumentnotes, commandeitems
 from app.models.db.performance import goal, performance_review, review_cycle
 from app.models.db.products import product, product_storage_locations, productdimensions, productequivalencies, productmedialinks
-from app.models.db.projects import project
+from app.models.db.projects import project, milestone
 from app.models.db.settings import applicationsettings, companycalendarsettings, status_setting
 from app.models.db.users import role, rolepermissions, user, user_motivational_messages, user_saved_filters, usercalendarevents, usergoogleaccounts, usersessiontokens
 print("Alembic env.py: All models imported.")

@@ -111,27 +111,62 @@ def _extract_video_metadata(source_path: str) -> dict:
 def _generate_id() -> str:
     return str(uuid.uuid4())
 
-def _get_or_create_tag_id(tag_name: str, cursor: sqlite3.Cursor) -> int:
+def _normalize_tags(tags: List[str] | None) -> List[str]:
+    """Lower-cases, strips and de-duplicates tags, preserving order."""
+    if not tags:
+        return []
+    seen = set()
+    normalized = []
+    for tag in tags:
+        cleaned = (tag or "").strip().lower()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        normalized.append(cleaned)
+    return normalized
+
+
+def _get_or_create_tag_id(tag_name: str, cursor) -> int:
+    """
+    Returns the id of a tag, creating it if needed.
+
+    The table is ``tags`` (snake_case, as created by the initial migration), not
+    ``Tags``: the previous name did not exist, so every insert of a tagged media
+    item raised ``no such table: Tags``.
+    """
     normalized_tag_name = tag_name.strip().lower()
     if not normalized_tag_name:
         raise ValueError("Tag name cannot be empty.")
-    cursor.execute("SELECT tag_id FROM Tags WHERE tag_name = ?", (normalized_tag_name,))
+    cursor.execute("SELECT tag_id FROM tags WHERE tag_name = ?", (normalized_tag_name,))
     row = cursor.fetchone()
     if row:
-        return row['tag_id']
-    else:
-        cursor.execute("INSERT INTO Tags (tag_name) VALUES (?)", (normalized_tag_name,))
-        return cursor.lastrowid
+        return row[0]
+    cursor.execute("INSERT INTO tags (tag_name) VALUES (?)", (normalized_tag_name,))
+    return cursor.lastrowid
 
-def get_tags_for_media_item(media_item_id: str, cursor: sqlite3.Cursor) -> List[str]:
-    cursor.execute("""
-        SELECT t.tag_name
-        FROM Tags t
-        JOIN MediaItemTags mit ON t.tag_id = mit.tag_id
-        WHERE mit.media_item_id = ?
-        ORDER BY t.tag_name
-    """, (media_item_id,))
-    return [row['tag_name'] for row in cursor.fetchall()]
+
+def get_tags_for_media_item(media_item_id: str, cursor) -> List[str]:
+    """
+    Returns the tags of a media item.
+
+    Tags are stored in the ``tags`` JSON column of ``media_items`` — the schema
+    has no ``media_item_tags`` join table. Reading the column is both correct and
+    cheaper than the join the previous version attempted against a table that
+    does not exist.
+    """
+    cursor.execute("SELECT tags FROM media_items WHERE media_item_id = ?", (media_item_id,))
+    row = cursor.fetchone()
+    if not row or row[0] is None:
+        return []
+    raw = row[0]
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+    if not isinstance(raw, list):
+        return []
+    return sorted(str(tag) for tag in raw)
 
 def _blocking_pil_image_thumbnail(source_path: str, thumb_dest_path: str, size: tuple[int, int]):
     try:
@@ -237,22 +272,28 @@ async def add_video(title: str, description: str, filepath: str, uploader_user_i
 
     conn = None
     try:
-        conn = db.get_db_connection()
+        conn = db.get_raw_sqlite_connection()
         cursor = conn.cursor()
         now_iso = datetime.utcnow().isoformat()
         metadata_json_str = json.dumps(video_item_model.metadata) if video_item_model.metadata else None
 
         cursor.execute(
-            """INSERT INTO MediaItems (media_item_id, title, description, item_type, filepath, url, uploader_user_id, created_at, updated_at, thumbnail_path, metadata_json)
+            """INSERT INTO media_items (media_item_id, title, description, item_type, filepath, url, uploader_user_id, created_at, updated_at, thumbnail_path, media_metadata)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (video_item_model.id, video_item_model.title, video_item_model.description,
              video_item_model.item_type, video_item_model.filepath, None, uploader_user_id,
              now_iso, now_iso, video_item_model.thumbnail_path, metadata_json_str)
         )
-        if video_item_model.tags:
-            for tag_name in video_item_model.tags:
-                tag_id = _get_or_create_tag_id(tag_name, cursor)
-                cursor.execute("INSERT INTO MediaItemTags (media_item_id, tag_id) VALUES (?, ?)", (video_item_model.id, tag_id))
+        # Tags live in the JSON ``tags`` column of ``media_items``; there is no
+        # ``media_item_tags`` join table in the schema. The previous code
+        # inserted into that missing table, so adding a tagged video always
+        # failed with "no such table: MediaItemTags".
+        normalized_tags = _normalize_tags(video_item_model.tags)
+        video_item_model.tags = normalized_tags
+        cursor.execute(
+            "UPDATE media_items SET tags = ? WHERE media_item_id = ?",
+            (json.dumps(normalized_tags), video_item_model.id),
+        )
         conn.commit()
     except sqlite3.Error as e_db:
         if conn: conn.rollback()
@@ -300,22 +341,24 @@ async def add_image(title: str, description: str, filepath: str, uploader_user_i
 
     conn = None
     try:
-        conn = db.get_db_connection()
+        conn = db.get_raw_sqlite_connection()
         cursor = conn.cursor()
         now_iso = datetime.utcnow().isoformat()
         metadata_json_str = json.dumps(image_item_model.metadata) if image_item_model.metadata else None
 
         cursor.execute(
-            """INSERT INTO MediaItems (media_item_id, title, description, item_type, filepath, url, uploader_user_id, created_at, updated_at, thumbnail_path, metadata_json)
+            """INSERT INTO media_items (media_item_id, title, description, item_type, filepath, url, uploader_user_id, created_at, updated_at, thumbnail_path, media_metadata)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (image_item_model.id, image_item_model.title, image_item_model.description,
              image_item_model.item_type, image_item_model.filepath, None, uploader_user_id,
              now_iso, now_iso, image_item_model.thumbnail_path, metadata_json_str)
         )
-        if image_item_model.tags:
-            for tag_name in image_item_model.tags:
-                tag_id = _get_or_create_tag_id(tag_name, cursor)
-                cursor.execute("INSERT INTO MediaItemTags (media_item_id, tag_id) VALUES (?, ?)", (image_item_model.id, tag_id))
+        normalized_tags = _normalize_tags(image_item_model.tags)
+        image_item_model.tags = normalized_tags
+        cursor.execute(
+            "UPDATE media_items SET tags = ? WHERE media_item_id = ?",
+            (json.dumps(normalized_tags), image_item_model.id),
+        )
         conn.commit()
     except sqlite3.Error as e_db:
         if conn: conn.rollback()
@@ -335,21 +378,23 @@ def add_link(title: str, description: str, url: str, uploader_user_id: str, tags
     link_item_model = models.LinkItem(id=item_id, title=title, description=description, url=url, tags=tags, thumbnail_path=None, metadata=final_metadata)
     conn = None
     try:
-        conn = db.get_db_connection()
+        conn = db.get_raw_sqlite_connection()
         cursor = conn.cursor()
         now_iso = datetime.utcnow().isoformat()
         metadata_json_str = json.dumps(link_item_model.metadata) if link_item_model.metadata else None
         cursor.execute(
-            """INSERT INTO MediaItems (media_item_id, title, description, item_type, filepath, url, uploader_user_id, created_at, updated_at, thumbnail_path, metadata_json)
+            """INSERT INTO media_items (media_item_id, title, description, item_type, filepath, url, uploader_user_id, created_at, updated_at, thumbnail_path, media_metadata)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (link_item_model.id, link_item_model.title, link_item_model.description,
              link_item_model.item_type, None, link_item_model.url, uploader_user_id,
              now_iso, now_iso, None, metadata_json_str)
         )
-        if link_item_model.tags:
-            for tag_name in link_item_model.tags:
-                tag_id = _get_or_create_tag_id(tag_name, cursor)
-                cursor.execute("INSERT INTO MediaItemTags (media_item_id, tag_id) VALUES (?, ?)", (link_item_model.id, tag_id))
+        normalized_tags = _normalize_tags(link_item_model.tags)
+        link_item_model.tags = normalized_tags
+        cursor.execute(
+            "UPDATE media_items SET tags = ? WHERE media_item_id = ?",
+            (json.dumps(normalized_tags), link_item_model.id),
+        )
         conn.commit()
     except sqlite3.Error as e:
         if conn: conn.rollback()
@@ -359,54 +404,164 @@ def add_link(title: str, description: str, url: str, uploader_user_id: str, tags
         if conn: conn.close()
     return link_item_model
 
-def list_media(filter_tags: List[str] | None = None, filter_type: str | None = None, filter_by_uploader_id: str | None = None) -> list[models.MediaItem]:
-    conn = None
+def _build_media_where(
+    filter_tags: List[str] | None = None,
+    filter_type: str | None = None,
+    filter_by_uploader_id: str | None = None,
+    query: str | None = None,
+    created_after: str | None = None,
+    created_before: str | None = None,
+    updated_after: str | None = None,
+    updated_before: str | None = None,
+) -> tuple[str, list]:
+    """
+    Builds the shared ``WHERE`` clause of the media listings.
+
+    Kept in one place so ``list_media`` and ``search_media`` cannot drift apart,
+    and so the ``COUNT(*)`` of a page is computed on exactly the same predicate
+    as the page itself — a total that disagrees with its rows is worse than no
+    total at all.
+    """
+    where_clauses: list[str] = []
+    params: list = []
+
+    if filter_tags:
+        normalized_filter_tags = [tag.strip().lower() for tag in filter_tags if tag.strip()]
+        # Tags are a JSON array on the row itself, so the filter is a LIKE on
+        # the serialised column. The previous version joined
+        # ``MediaItemTags``/``Tags``, two tables that do not exist, so any
+        # tag-filtered listing raised "no such table".
+        for tag_name in normalized_filter_tags:
+            where_clauses.append("LOWER(m.tags) LIKE ?")
+            params.append(f'%"{tag_name}"%')
+    if filter_type:
+        where_clauses.append("m.item_type = ?")
+        params.append(filter_type)
+    if filter_by_uploader_id:
+        where_clauses.append("m.uploader_user_id = ?")
+        params.append(filter_by_uploader_id)
+    if query and not query.isspace():
+        normalized_query = f"%{query.lower()}%"
+        where_clauses.append("(LOWER(m.title) LIKE ? OR LOWER(m.description) LIKE ?)")
+        params.extend([normalized_query, normalized_query])
+    if created_after:
+        where_clauses.append("m.created_at >= ?")
+        params.append(created_after)
+    if created_before:
+        # A bare date means "up to the end of that day", not "up to midnight".
+        adjusted = created_before
+        if len(created_before) == 10:
+            adjusted = f"{created_before}T23:59:59.999Z"
+        where_clauses.append("m.created_at <= ?")
+        params.append(adjusted)
+    if updated_after:
+        where_clauses.append("m.updated_at >= ?")
+        params.append(updated_after)
+    if updated_before:
+        adjusted = updated_before
+        if len(updated_before) == 10:
+            adjusted = f"{updated_before}T23:59:59.999Z"
+        where_clauses.append("m.updated_at <= ?")
+        params.append(adjusted)
+
+    where_sql = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    return where_sql, params
+
+
+def _rows_to_media_items(rows, cursor) -> list[models.MediaItem]:
+    """Rebuilds the media objects from raw rows, skipping malformed ones."""
     media_items_objects = []
+    for row_data in rows:
+        item_dict = dict(row_data)
+        item_dict['tags'] = get_tags_for_media_item(item_dict['media_item_id'], cursor)
+        if 'item_type' in item_dict and 'type' not in item_dict:
+            item_dict['type'] = item_dict['item_type']
+        try:
+            media_items_objects.append(models.MediaItem.from_dict(item_dict))
+        except ValueError as e:
+            print(
+                f"Error reconstructing media item from DB row: {e}. "
+                f"Skipping item ID: {item_dict.get('media_item_id')}"
+            )
+    return media_items_objects
+
+
+def list_media(
+    filter_tags: List[str] | None = None,
+    filter_type: str | None = None,
+    filter_by_uploader_id: str | None = None,
+    skip: int = 0,
+    limit: int | None = None,
+) -> list[models.MediaItem]:
+    """
+    Lists media items, filtered and paginated **in SQL**.
+
+    The listing used to load every row and let the caller slice the result in
+    Python. The filters and the page window are now part of the query, so a
+    library with thousands of items costs one page of rows, not the whole table.
+    ``limit=None`` keeps the previous "everything" behaviour for the desktop
+    callers that still rely on it.
+    """
+    conn = None
     try:
-        conn = db.get_db_connection()
+        conn = db.get_raw_sqlite_connection()
         cursor = conn.cursor()
-        params = []
-        sql = "SELECT DISTINCT m.* FROM MediaItems m"
-        join_clauses = []
-        where_clauses = []
-        if filter_tags:
-            normalized_filter_tags = [tag.strip().lower() for tag in filter_tags if tag.strip()]
-            if normalized_filter_tags:
-                for i, tag_name in enumerate(normalized_filter_tags):
-                    alias_mit = f"mit{i}"
-                    alias_t = f"t{i}"
-                    join_clauses.append(f"JOIN MediaItemTags {alias_mit} ON m.media_item_id = {alias_mit}.media_item_id")
-                    join_clauses.append(f"JOIN Tags {alias_t} ON {alias_mit}.tag_id = {alias_t}.tag_id")
-                    where_clauses.append(f"{alias_t}.tag_name = ?")
-                    params.append(tag_name)
-        if filter_type:
-            where_clauses.append("m.item_type = ?")
-            params.append(filter_type)
-        if filter_by_uploader_id:
-            where_clauses.append("m.uploader_user_id = ?")
-            params.append(filter_by_uploader_id)
-        if join_clauses:
-            sql += " " + " ".join(join_clauses)
-        if where_clauses:
-            sql += " WHERE " + " AND ".join(where_clauses)
-        sql += " ORDER BY m.created_at DESC"
+        where_sql, params = _build_media_where(
+            filter_tags=filter_tags,
+            filter_type=filter_type,
+            filter_by_uploader_id=filter_by_uploader_id,
+        )
+        sql = f"SELECT m.* FROM media_items m{where_sql} ORDER BY m.created_at DESC"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params = params + [int(limit), int(skip)]
         cursor.execute(sql, tuple(params))
-        rows = cursor.fetchall()
-        for row_data in rows:
-            item_dict = dict(row_data)
-            item_tags = get_tags_for_media_item(item_dict['media_item_id'], cursor)
-            item_dict['tags'] = item_tags
-            if 'item_type' in item_dict and 'type' not in item_dict:
-                item_dict['type'] = item_dict['item_type']
-            try:
-                media_items_objects.append(models.MediaItem.from_dict(item_dict))
-            except ValueError as e:
-                print(f"Error reconstructing media item from DB row: {e}. Skipping item ID: {item_dict.get('media_item_id')}")
+        return _rows_to_media_items(cursor.fetchall(), cursor)
     except sqlite3.Error as e:
         print(f"Database error in list_media: {e}")
+        return []
     finally:
         if conn: conn.close()
-    return media_items_objects
+
+
+def count_media(
+    filter_tags: List[str] | None = None,
+    filter_type: str | None = None,
+    filter_by_uploader_id: str | None = None,
+    query: str | None = None,
+    created_after: str | None = None,
+    created_before: str | None = None,
+    updated_after: str | None = None,
+    updated_before: str | None = None,
+) -> int:
+    """
+    Counts the media items matching the same filters as the listing.
+
+    The API needs a total to paginate; computing it with ``COUNT(*)`` on the
+    shared predicate is what keeps ``total`` and the returned page consistent.
+    """
+    conn = None
+    try:
+        conn = db.get_raw_sqlite_connection()
+        cursor = conn.cursor()
+        where_sql, params = _build_media_where(
+            filter_tags=filter_tags,
+            filter_type=filter_type,
+            filter_by_uploader_id=filter_by_uploader_id,
+            query=query,
+            created_after=created_after,
+            created_before=created_before,
+            updated_after=updated_after,
+            updated_before=updated_before,
+        )
+        cursor.execute(f"SELECT COUNT(*) FROM media_items m{where_sql}", tuple(params))
+        row = cursor.fetchone()
+        return int(row[0]) if row else 0
+    except sqlite3.Error as e:
+        print(f"Database error in count_media: {e}")
+        return 0
+    finally:
+        if conn: conn.close()
 
 def search_media(
     query: str | None = None,
@@ -414,81 +569,55 @@ def search_media(
     created_before: str | None = None,
     updated_after: str | None = None,
     updated_before: str | None = None,
-    filter_by_uploader_id: str | None = None
+    filter_by_uploader_id: str | None = None,
+    skip: int = 0,
+    limit: int | None = None,
 ) -> list[models.MediaItem]:
-    media_items_objects = []
-    conn = None
+    """
+    Searches media items, filtered and paginated **in SQL**.
+
+    Shares its predicate with ``list_media`` / ``count_media`` through
+    ``_build_media_where``, so a search page and its total can never disagree.
+    An empty search (no criterion at all) still returns nothing, as before: the
+    caller who wants everything calls ``list_media``.
+    """
     if not query and not created_after and not created_before and \
        not updated_after and not updated_before and not filter_by_uploader_id:
         return []
+
+    conn = None
     try:
-        conn = db.get_db_connection()
+        conn = db.get_raw_sqlite_connection()
         cursor = conn.cursor()
-        sql_conditions = []
-        params = []
-        sql_base = "SELECT DISTINCT m.* FROM MediaItems m"
-        sql_joins = ""
-        if query and not query.isspace():
-            normalized_query = f"%{query.lower()}%"
-            sql_conditions.append("(LOWER(m.title) LIKE ? OR LOWER(m.description) LIKE ?)")
-            params.extend([normalized_query, normalized_query])
-        if created_after:
-            sql_conditions.append("m.created_at >= ?")
-            params.append(created_after)
-        if created_before:
-            adjusted_created_before = created_before
-            if len(created_before) == 10:
-                adjusted_created_before = f"{created_before}T23:59:59.999Z"
-            sql_conditions.append("m.created_at <= ?")
-            params.append(adjusted_created_before)
-        if updated_after:
-            sql_conditions.append("m.updated_at >= ?")
-            params.append(updated_after)
-        if updated_before:
-            adjusted_updated_before = updated_before
-            if len(updated_before) == 10:
-                adjusted_updated_before = f"{updated_before}T23:59:59.999Z"
-            sql_conditions.append("m.updated_at <= ?")
-            params.append(adjusted_updated_before)
-        if filter_by_uploader_id:
-            sql_conditions.append("m.uploader_user_id = ?")
-            params.append(filter_by_uploader_id)
-
-        if not sql_conditions:
-             if not query and not created_after and not created_before and not updated_after and not updated_before and not filter_by_uploader_id:
-                return []
-        sql = sql_base + " " + sql_joins
-        if sql_conditions:
-            sql += " WHERE " + " AND ".join(sql_conditions)
-        sql += " ORDER BY m.created_at DESC"
-
+        where_sql, params = _build_media_where(
+            filter_by_uploader_id=filter_by_uploader_id,
+            query=query,
+            created_after=created_after,
+            created_before=created_before,
+            updated_after=updated_after,
+            updated_before=updated_before,
+        )
+        sql = f"SELECT m.* FROM media_items m{where_sql} ORDER BY m.created_at DESC"
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params = params + [int(limit), int(skip)]
         cursor.execute(sql, tuple(params))
-        rows = cursor.fetchall()
-        for row_data in rows:
-            item_dict = dict(row_data)
-            item_tags = get_tags_for_media_item(item_dict['media_item_id'], cursor)
-            item_dict['tags'] = item_tags
-            if 'item_type' in item_dict and 'type' not in item_dict:
-                item_dict['type'] = item_dict['item_type']
-            try:
-                media_items_objects.append(models.MediaItem.from_dict(item_dict))
-            except ValueError as e:
-                print(f"Error reconstructing media item during search: {e}. Skipping item ID: {item_dict.get('media_item_id')}")
+        return _rows_to_media_items(cursor.fetchall(), cursor)
     except sqlite3.Error as e:
         print(f"Database error in search_media: {e}")
+        return []
     finally:
         if conn: conn.close()
-    return media_items_objects
 
 def get_media_items_by_ids(ids: list[str]) -> list[models.MediaItem]:
     if not ids: return []
     media_items_objects = []
     conn = None
     try:
-        conn = db.get_db_connection()
+        conn = db.get_raw_sqlite_connection()
         cursor = conn.cursor()
         placeholders = ','.join('?' for _ in ids)
-        sql = f"SELECT * FROM MediaItems WHERE media_item_id IN ({placeholders}) ORDER BY created_at DESC"
+        sql = f"SELECT * FROM media_items WHERE media_item_id IN ({placeholders}) ORDER BY created_at DESC"
         cursor.execute(sql, tuple(ids))
         rows = cursor.fetchall()
         for row_data in rows:

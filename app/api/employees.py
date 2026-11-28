@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session_manager import get_db
+from app.security.access import require_module_read, require_module_write
 from .models import EmployeeCreate, EmployeeResponse, EmployeeUpdate
 from app.models.db.employees.employee import Employee
 from app.db.cruds.users import employees_crud
@@ -13,7 +14,8 @@ router = APIRouter(
     tags=["Employees"],
 )
 
-@router.post("/", response_model=EmployeeResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=EmployeeResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("employees"))])
 def create_employee_endpoint(employee: EmployeeCreate, db: Session = Depends(get_db)):
     """
     Create a new employee.
@@ -35,7 +37,8 @@ def create_employee_endpoint(employee: EmployeeCreate, db: Session = Depends(get
             detail=f"An unexpected error occurred: {str(e)}",
         )
 
-@router.get("/", response_model=List[EmployeeResponse])
+@router.get("/", response_model=List[EmployeeResponse],
+            dependencies=[Depends(require_module_read("employees"))])
 def read_employees_endpoint(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     """
     Retrieve a list of employees with pagination.
@@ -43,7 +46,8 @@ def read_employees_endpoint(skip: int = 0, limit: int = 100, db: Session = Depen
     employees = employees_crud.get_employees(db=db, skip=skip, limit=limit)
     return employees
 
-@router.get("/{employee_id}", response_model=EmployeeResponse)
+@router.get("/{employee_id}", response_model=EmployeeResponse,
+            dependencies=[Depends(require_module_read("employees"))])
 def read_employee_endpoint(employee_id: str, db: Session = Depends(get_db)):
     """
     Retrieve a specific employee by their ID.
@@ -54,7 +58,8 @@ def read_employee_endpoint(employee_id: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     return db_employee
 
-@router.put("/{employee_id}", response_model=EmployeeResponse)
+@router.put("/{employee_id}", response_model=EmployeeResponse,
+            dependencies=[Depends(require_module_write("employees"))])
 def update_employee_endpoint(employee_id: str, employee_update: EmployeeUpdate, db: Session = Depends(get_db)):
     """
     Update an existing employee's information.
@@ -65,7 +70,8 @@ def update_employee_endpoint(employee_id: str, employee_update: EmployeeUpdate, 
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found")
     return db_employee
 
-@router.delete("/{employee_id}", response_model=EmployeeResponse)
+@router.delete("/{employee_id}", response_model=EmployeeResponse,
+               dependencies=[Depends(require_module_write("employees"))])
 def delete_employee_endpoint(employee_id: str, db: Session = Depends(get_db)):
     """
     Delete an employee by their ID.

@@ -8,12 +8,13 @@ import os # For URL construction if base URL comes from env
 from app.db.cruds.products import products_crud
 from app.db.cruds.products import product_media_links_crud
 from .models import ( # Relative import from parent models.py
-    ProductResponse, ProductCreate, ProductUpdate, ProductBase,
+    ProductResponse, ProductCreate, ProductUpdate, ProductBase, ProductPage,
     LinkMediaToProductRequest, ProductImageLinkResponse, ProductImageLinkUpdateRequest,
     ReorderProductMediaLinksRequest,
     UserInDB # For authentication
 )
 from .auth import get_current_active_user # Assuming auth is in the same directory
+from app.security.access import require_module_read, require_module_write
 
 router = APIRouter(
     prefix="/api/products",
@@ -68,7 +69,8 @@ def format_product_response(db_product: Dict[str, Any], request: Request) -> Pro
     )
 
 # --- Product CRUD Endpoints ---
-@router.post("", response_model=ProductResponse, status_code=201)
+@router.post("", response_model=ProductResponse, status_code=201,
+             dependencies=[Depends(require_module_write("products"))])
 async def create_product_api(
     request: Request,
     product: ProductCreate,
@@ -91,7 +93,8 @@ async def create_product_api(
         raise HTTPException(status_code=500, detail="Product created but could not be retrieved.") # Should not happen
     return format_product_response(created_product, request)
 
-@router.get("/{product_id}", response_model=ProductResponse)
+@router.get("/{product_id}", response_model=ProductResponse,
+            dependencies=[Depends(require_module_read("products"))])
 async def get_product_api(
     request: Request,
     product_id: int = Path(..., description="The ID of the product to retrieve"),
@@ -102,7 +105,8 @@ async def get_product_api(
         raise HTTPException(status_code=404, detail="Product not found")
     return format_product_response(db_product, request)
 
-@router.get("/code/{product_code}", response_model=ProductResponse)
+@router.get("/code/{product_code}", response_model=ProductResponse,
+            dependencies=[Depends(require_module_read("products"))])
 async def get_product_by_code_api(
     request: Request,
     product_code: str = Path(..., description="The product code of the product to retrieve"),
@@ -115,29 +119,47 @@ async def get_product_by_code_api(
     # The current format_product_response uses ProductBase from ..models which is fine.
     return format_product_response(db_product, request)
 
-@router.get("", response_model=List[ProductResponse])
+@router.get("", response_model=ProductPage,
+            dependencies=[Depends(require_module_read("products"))])
 async def get_all_products_api(
     request: Request,
     *,
     category: Optional[str] = Query(None),
     language_code: Optional[str] = Query(None),
     is_active: Optional[bool] = Query(None),
+    search: Optional[str] = Query(None, description="Case-insensitive match on the product name"),
+    skip: int = Query(0, ge=0, description="Number of records to skip"),
+    limit: int = Query(100, ge=1, le=500, description="Maximum number of records"),
     current_user: UserInDB = Depends(get_current_active_user)
 ):
+    """
+    Lists products with the filters and the pagination applied **in SQL**.
+
+    The response carries ``total`` (every matching row, before pagination) and
+    ``has_more``, so a client can build a real pager. ``category`` and
+    ``language_code`` used to be accepted and silently ignored; they now filter.
+    """
     filters = {}
     if category is not None: filters['category'] = category
     if language_code is not None: filters['language_code'] = language_code
     if is_active is not None: filters['is_active'] = is_active
+    if search: filters['search'] = search
 
-    db_products = products_crud.get_all_products(filters=filters)
-    # For list view, media_links are typically not included for performance.
-    # The format_product_response will handle empty media_links if the CRUD doesn't add them for list views.
-    # products_crud.get_all_products currently does NOT fetch media_links.
-    # So, the media_links list in each ProductResponse here will be empty, which is fine for a list.
-    return [format_product_response(p, request) for p in db_products]
+    db_products = products_crud.get_all_products(filters=filters or None, skip=skip, limit=limit)
+    total = products_crud.count_products(filters=filters or None)
+
+    return {
+        "products": [format_product_response(p, request) for p in db_products],
+        "total": total,
+        "count": len(db_products),
+        "skip": skip,
+        "limit": limit,
+        "has_more": skip + len(db_products) < total,
+    }
 
 
-@router.put("/{product_id}", response_model=ProductResponse)
+@router.put("/{product_id}", response_model=ProductResponse,
+            dependencies=[Depends(require_module_write("products"))])
 async def update_product_api(
     product_id: int,
     request: Request,
@@ -170,7 +192,8 @@ async def update_product_api(
          raise HTTPException(status_code=404, detail="Product not found after update attempt.")
     return format_product_response(updated_product, request)
 
-@router.delete("/{product_id}", status_code=204)
+@router.delete("/{product_id}", status_code=204,
+               dependencies=[Depends(require_module_write("products"))])
 async def delete_product_api(
     product_id: int,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -198,7 +221,8 @@ async def delete_product_api(
 
 # --- Product Media Links Endpoints ---
 
-@router.post("/{product_id}/media_links", response_model=ProductImageLinkResponse, status_code=201)
+@router.post("/{product_id}/media_links", response_model=ProductImageLinkResponse, status_code=201,
+             dependencies=[Depends(require_module_write("products"))])
 async def link_media_to_product_api(
     product_id: int,
     request_obj: Request,
@@ -253,7 +277,8 @@ async def link_media_to_product_api(
     )
 
 
-@router.put("/media_links/{link_id}", response_model=ProductImageLinkResponse)
+@router.put("/media_links/{link_id}", response_model=ProductImageLinkResponse,
+            dependencies=[Depends(require_module_write("products"))])
 async def update_product_media_link_api(
     link_id: int,
     request_obj: Request,
@@ -296,7 +321,8 @@ async def update_product_media_link_api(
         media_title=updated_link_info.get('media_title')
     )
 
-@router.delete("/media_links/{link_id}", status_code=204)
+@router.delete("/media_links/{link_id}", status_code=204,
+               dependencies=[Depends(require_module_write("products"))])
 async def unlink_media_from_product_api(
     link_id: int,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -310,7 +336,8 @@ async def unlink_media_from_product_api(
         raise HTTPException(status_code=500, detail="Failed to unlink media from product.")
     return # No content
 
-@router.post("/{product_id}/media_links/reorder", response_model=List[ProductImageLinkResponse])
+@router.post("/{product_id}/media_links/reorder", response_model=List[ProductImageLinkResponse],
+             dependencies=[Depends(require_module_write("products"))])
 async def reorder_product_media_links_api(
     product_id: int,
     request_obj: Request,

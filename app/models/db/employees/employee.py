@@ -1,12 +1,17 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, ForeignKey, Float
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
+import uuid
 from app.db.session_manager import Base
 
 class Employee(Base):
     __tablename__ = 'employees'
 
-    id = Column(String, primary_key=True)
+    # ``id`` is a String primary key with no server-side generator, and the
+    # migration declares no default either. Without a Python-side default every
+    # INSERT sent NULL and SQLite rejected it, so **creating an employee always
+    # failed** with a 500. The default is what makes the row insertable.
+    id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     first_name = Column(String, nullable=False)
     last_name = Column(String, nullable=False)
     email = Column(String, unique=True, nullable=False, index=True)

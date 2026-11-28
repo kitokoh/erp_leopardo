@@ -46,8 +46,37 @@ class MediaItem:
 
     @staticmethod
     def from_dict(item_dict: dict[str, Any]) -> _MediaItemType:
+        """
+        Rebuilds a media item from a dict.
+
+        Two shapes are accepted, because the module has two callers:
+
+        * the in-memory shape produced by ``to_dict()`` (``id``, ``type``,
+          ``metadata``);
+        * a raw ``media_items`` row, whose columns are ``media_item_id``,
+          ``item_type`` and ``media_metadata``.
+
+        The previous version only understood the first one and read
+        ``item_dict['id']`` unconditionally, so every row coming from the
+        database raised ``KeyError: 'id'`` and the listing silently returned an
+        empty list.
+        """
+        item_dict = dict(item_dict)
+        if "id" not in item_dict and "media_item_id" in item_dict:
+            item_dict["id"] = item_dict["media_item_id"]
+        if "type" not in item_dict and "item_type" in item_dict:
+            item_dict["type"] = item_dict["item_type"]
+        if "metadata_json" not in item_dict and "media_metadata" in item_dict:
+            item_dict["metadata_json"] = item_dict["media_metadata"]
+
         item_type = item_dict.get('type')
         tags_list = item_dict.get('tags', [])
+        if isinstance(tags_list, str):
+            # The column is JSON: SQLite hands it back as text.
+            try:
+                tags_list = json.loads(tags_list)
+            except (TypeError, ValueError):
+                tags_list = []
         if not isinstance(tags_list, list):
             tags_list = []
 
@@ -63,6 +92,11 @@ class MediaItem:
                 print(f"Warning: Could not parse metadata_json for item {item_dict.get('id')}: {raw_metadata_json}")
         elif isinstance(raw_metadata_json, dict): # If it's already a dict (e.g. from to_dict())
             parsed_metadata = raw_metadata_json
+        elif isinstance(item_dict.get('metadata'), dict):
+            # ``to_dict()`` emits the key ``metadata``, not ``metadata_json``.
+            # Without this branch the round-trip silently dropped the metadata,
+            # so a reconstructed item never compared equal to its source.
+            parsed_metadata = item_dict['metadata']
 
 
         common_args = {

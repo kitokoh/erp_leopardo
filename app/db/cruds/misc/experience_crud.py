@@ -1,6 +1,6 @@
 import sqlite3
 import uuid
-from app.db.connection import get_db_connection
+from app.db.connection import get_raw_sqlite_connection as get_db_connection
 
 # --- Experiences Table CRUD Functions ---
 

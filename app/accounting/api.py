@@ -1,23 +1,65 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
-from typing import List, Optional, Any
+from typing import Any, Dict, Generator, List, Optional
 from decimal import Decimal
 from datetime import date
 
 from . import cruds, models # models here refers to Pydantic models from accounting.models
-from app.db.session_manager import get_db as get_db_session # Assuming a general DB session dependency
+from app.db.session_manager import session_manager
+from app.security.access import require_module_read, require_module_write
+
+
+def get_db() -> Generator[Session, None, None]:
+    """
+    Transactional session dependency for the accounting module.
+
+    Why it is not the shared ``get_db``
+    -----------------------------------
+    The shared dependency only closes the session; it never commits. The
+    accounting CRUD layer deliberately leaves the commit to its caller
+    (``CRUDBase.create`` does a ``flush`` and documents "Commit should be
+    handled by the calling session"). The two together meant that **every
+    accounting write was silently rolled back**: the API answered 201 with a
+    well-formed body, and the row was gone by the next request — a created
+    fiscal year could not be read back, and a chart-of-accounts parent was
+    "not found" one call after being created.
+
+    This dependency commits once the request handler returned successfully, and
+    rolls back on any exception, so a failed request never leaves a half-written
+    entry behind. It is local to the accounting router on purpose: the other
+    modules' services commit themselves, and changing the shared dependency
+    would alter their behaviour.
+    """
+    db = session_manager.get_session()
+    try:
+        yield db
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    finally:
+        db.close()
+
+
+
 
 router = APIRouter(
     prefix="/accounting",
     tags=["Accounting"],
     responses={404: {"description": "Not found"}},
+    # Every route of this router is an accounting document: reading is open to
+    # every known role, writing is reserved to administrators. Declaring the
+    # gates on the router (rather than route by route) is what makes the whole
+    # module protected at once, including the routes added later.
+    dependencies=[Depends(require_module_read("accounting"))],
 )
 
 # --- Fiscal Year Endpoints ---
-@router.post("/fiscal-years/", response_model=models.FiscalYearRead, status_code=201)
+@router.post("/fiscal-years/", response_model=models.FiscalYearRead, status_code=201,
+             dependencies=[Depends(require_module_write("accounting"))])
 def create_fiscal_year(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     fiscal_year_in: models.FiscalYearCreate
 ):
     existing_fiscal_year = cruds.fiscal_year.get_by_name(db, name=fiscal_year_in.name)
@@ -28,7 +70,7 @@ def create_fiscal_year(
 
 @router.get("/fiscal-years/", response_model=List[models.FiscalYearRead])
 def read_fiscal_years(
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     skip: int = 0,
     limit: int = 100
 ):
@@ -37,7 +79,7 @@ def read_fiscal_years(
 @router.get("/fiscal-years/{fiscal_year_id}", response_model=models.FiscalYearRead)
 def read_fiscal_year(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     fiscal_year_id: str
 ):
     db_fiscal_year = cruds.fiscal_year.get(db, id=fiscal_year_id)
@@ -45,10 +87,11 @@ def read_fiscal_year(
         raise HTTPException(status_code=404, detail="Fiscal year not found")
     return db_fiscal_year
 
-@router.put("/fiscal-years/{fiscal_year_id}", response_model=models.FiscalYearRead)
+@router.put("/fiscal-years/{fiscal_year_id}", response_model=models.FiscalYearRead,
+            dependencies=[Depends(require_module_write("accounting"))])
 def update_fiscal_year(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     fiscal_year_id: str,
     fiscal_year_in: models.FiscalYearUpdate
 ):
@@ -58,10 +101,11 @@ def update_fiscal_year(
     return cruds.fiscal_year.update(db=db, db_obj=db_fiscal_year, obj_in=fiscal_year_in)
 
 # --- Currency Endpoints ---
-@router.post("/currencies/", response_model=models.CurrencyRead, status_code=201)
+@router.post("/currencies/", response_model=models.CurrencyRead, status_code=201,
+             dependencies=[Depends(require_module_write("accounting"))])
 def create_currency(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     currency_in: models.CurrencyCreate
 ):
     existing_currency = cruds.currency.get(db, id=currency_in.code)
@@ -71,7 +115,7 @@ def create_currency(
 
 @router.get("/currencies/", response_model=List[models.CurrencyRead])
 def read_currencies(
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     skip: int = 0,
     limit: int = 100
 ):
@@ -80,7 +124,7 @@ def read_currencies(
 @router.get("/currencies/{currency_code}", response_model=models.CurrencyRead)
 def read_currency(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     currency_code: str
 ):
     db_currency = cruds.currency.get(db, id=currency_code)
@@ -88,10 +132,11 @@ def read_currency(
         raise HTTPException(status_code=404, detail="Currency not found")
     return db_currency
 
-@router.put("/currencies/{currency_code}", response_model=models.CurrencyRead)
+@router.put("/currencies/{currency_code}", response_model=models.CurrencyRead,
+            dependencies=[Depends(require_module_write("accounting"))])
 def update_currency(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     currency_code: str,
     currency_in: models.CurrencyUpdate
 ):
@@ -100,10 +145,11 @@ def update_currency(
         raise HTTPException(status_code=404, detail="Currency not found")
     return cruds.currency.update(db=db, db_obj=db_currency, obj_in=currency_in)
 
-@router.patch("/currencies/{currency_code}/set-base", response_model=models.CurrencyRead)
+@router.patch("/currencies/{currency_code}/set-base", response_model=models.CurrencyRead,
+              dependencies=[Depends(require_module_write("accounting"))])
 def set_base_currency(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     currency_code: str
 ):
     updated_currency = cruds.currency.set_base_currency(db, currency_code=currency_code)
@@ -112,10 +158,11 @@ def set_base_currency(
     return updated_currency
 
 # --- TaxRate Endpoints ---
-@router.post("/tax-rates/", response_model=models.TaxRateRead, status_code=201)
+@router.post("/tax-rates/", response_model=models.TaxRateRead, status_code=201,
+             dependencies=[Depends(require_module_write("accounting"))])
 def create_tax_rate(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     tax_rate_in: models.TaxRateCreate
 ):
     existing = cruds.tax_rate.get_by_name(db, name=tax_rate_in.name)
@@ -125,7 +172,7 @@ def create_tax_rate(
 
 @router.get("/tax-rates/", response_model=List[models.TaxRateRead])
 def read_tax_rates(
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     skip: int = 0,
     limit: int = 100,
     is_active: Optional[bool] = None
@@ -142,7 +189,7 @@ def read_tax_rates(
 @router.get("/tax-rates/{tax_rate_id}", response_model=models.TaxRateRead)
 def read_tax_rate(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     tax_rate_id: str
 ):
     db_tax_rate = cruds.tax_rate.get(db, id=tax_rate_id)
@@ -150,10 +197,11 @@ def read_tax_rate(
         raise HTTPException(status_code=404, detail="Tax rate not found")
     return db_tax_rate
 
-@router.put("/tax-rates/{tax_rate_id}", response_model=models.TaxRateRead)
+@router.put("/tax-rates/{tax_rate_id}", response_model=models.TaxRateRead,
+            dependencies=[Depends(require_module_write("accounting"))])
 def update_tax_rate(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     tax_rate_id: str,
     tax_rate_in: models.TaxRateUpdate
 ):
@@ -164,10 +212,11 @@ def update_tax_rate(
 
 
 # --- Chart of Accounts Endpoints ---
-@router.post("/chart-of-accounts/", response_model=models.ChartOfAccountsRead, status_code=201)
+@router.post("/chart-of-accounts/", response_model=models.ChartOfAccountsRead, status_code=201,
+             dependencies=[Depends(require_module_write("accounting"))])
 def create_account(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     account_in: models.ChartOfAccountsCreate
 ):
     existing_account = cruds.chart_of_accounts.get_by_code(db, code=account_in.code)
@@ -181,7 +230,7 @@ def create_account(
 
 @router.get("/chart-of-accounts/", response_model=List[models.ChartOfAccountsRead])
 def read_accounts(
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     skip: int = 0,
     limit: int = 100,
     account_type: Optional[models.AccountTypeEnum] = None,
@@ -205,7 +254,7 @@ def read_accounts(
 @router.get("/chart-of-accounts/{account_id}", response_model=models.ChartOfAccountsRead)
 def read_account(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     account_id: str
 ):
     db_account = cruds.chart_of_accounts.get(db, id=account_id)
@@ -213,10 +262,11 @@ def read_account(
         raise HTTPException(status_code=404, detail="Account not found")
     return db_account
 
-@router.put("/chart-of-accounts/{account_id}", response_model=models.ChartOfAccountsRead)
+@router.put("/chart-of-accounts/{account_id}", response_model=models.ChartOfAccountsRead,
+            dependencies=[Depends(require_module_write("accounting"))])
 def update_account(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     account_id: str,
     account_in: models.ChartOfAccountsUpdate
 ):
@@ -233,10 +283,11 @@ def update_account(
 
 
 # --- Journal Entry Endpoints ---
-@router.post("/journal-entries/", response_model=models.JournalEntryRead, status_code=201)
+@router.post("/journal-entries/", response_model=models.JournalEntryRead, status_code=201,
+             dependencies=[Depends(require_module_write("accounting"))])
 def create_journal_entry(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     entry_in: models.JournalEntryCreate
 ):
     # Ensure fiscal year exists
@@ -262,7 +313,7 @@ def create_journal_entry(
 
 @router.get("/journal-entries/", response_model=List[models.JournalEntryRead])
 def read_journal_entries(
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     skip: int = 0,
     limit: int = 100,
     start_date: Optional[date] = None,
@@ -282,7 +333,7 @@ def read_journal_entries(
 @router.get("/journal-entries/{entry_id}", response_model=models.JournalEntryRead)
 def read_journal_entry(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     entry_id: str
 ):
     db_entry = cruds.journal_entry.get(db, id=entry_id)
@@ -294,10 +345,11 @@ def read_journal_entry(
 # Often, entries are reversed and re-entered rather than directly updated.
 # A full PUT/PATCH might involve deleting old items and creating new ones.
 # For now, a simple update for top-level fields.
-@router.put("/journal-entries/{entry_id}", response_model=models.JournalEntryRead)
+@router.put("/journal-entries/{entry_id}", response_model=models.JournalEntryRead,
+            dependencies=[Depends(require_module_write("accounting"))])
 def update_journal_entry_details(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     entry_id: str,
     entry_in: models.JournalEntryUpdate # This Pydantic model should NOT include items for this endpoint
 ):
@@ -321,10 +373,11 @@ def update_journal_entry_details(
 # --- Financial Statement Endpoints ---
 # Financial statements are typically generated, not created directly via POST in the same way.
 # GET endpoint for a specific statement might be more common.
-@router.post("/financial-statements/", response_model=models.FinancialStatementRead, status_code=201)
+@router.post("/financial-statements/", response_model=models.FinancialStatementRead, status_code=201,
+             dependencies=[Depends(require_module_write("accounting"))])
 def create_financial_statement_record( # This is for storing an already generated statement
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     statement_in: models.FinancialStatementCreate
 ):
     # Check fiscal year
@@ -338,7 +391,7 @@ def create_financial_statement_record( # This is for storing an already generate
 @router.get("/financial-statements/{statement_id}", response_model=models.FinancialStatementRead)
 def read_financial_statement(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     statement_id: str
 ):
     db_statement = cruds.financial_statement.get(db, id=statement_id)
@@ -348,7 +401,7 @@ def read_financial_statement(
 
 @router.get("/financial-statements/", response_model=List[models.FinancialStatementRead])
 def list_financial_statements(
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     skip: int = 0,
     limit: int = 100,
     statement_type: Optional[models.FinancialStatementTypeEnum] = None,
@@ -367,7 +420,7 @@ def list_financial_statements(
 @router.get("/reports/trial-balance/", response_model=List[Dict[str, Any]]) # Adjust response model as needed
 def get_trial_balance_report(
     *,
-    db: Session = Depends(get_db_session),
+    db: Session = Depends(get_db),
     fiscal_year_id: str,
     until_date: date
 ):

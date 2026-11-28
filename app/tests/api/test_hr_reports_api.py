@@ -8,7 +8,7 @@ from datetime import date, datetime, timedelta
 
 # Adjust these imports based on your project structure
 from app.db.connection import Base
-from app.models.db.users.employee import Employee
+from app.models.db.employees.employee import Employee
 from app.models.db.users.user import User
 from app.models.db.leave.leave_type import LeaveType
 from app.models.db.leave.leave_request import LeaveRequest, LeaveRequestStatusEnum

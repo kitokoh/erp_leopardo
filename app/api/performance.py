@@ -14,14 +14,34 @@ from .models import (
 )
 from app.db.cruds.performance import performance_crud
 from app.db.cruds.users import employees_crud
+from app.services.auth.roles import ADMINISTRATOR, SUPER_ADMIN
 from app.models.db.performance.goal import GoalStatusEnum
 from app.models.db.performance.performance_review import PerformanceReviewStatusEnum
+from app.security.access import require_module_read, require_module_write
 
 
 router = APIRouter(
     prefix="/performance",
     tags=["Performance Management"],
 )
+
+# Roles that may act on somebody else's performance record.
+#
+# The module used to compare against ``"admin"`` and ``"hr_manager"``, which are
+# not roles of this application: no real account could match, so every
+# administrative action was refused with a 403 — including for the company
+# administrator. The legacy names are still accepted so an installation that
+# seeded them keeps working.
+ADMIN_HR_ROLES = frozenset({
+    ADMINISTRATOR,
+    SUPER_ADMIN,
+    # A team lead must be able to set a goal on a team member's record;
+    # without this the module is unusable outside the admin account.
+    "manager",
+    # Legacy / custom role names kept for backward compatibility.
+    "admin",
+    "hr_manager",
+})
 
 # --- Helper for Permissions (Adapt as per your actual User model and roles) ---
 def check_permission(user: UserInDB, allowed_roles: List[str], employee_id_to_match: Optional[str] = None):
@@ -35,41 +55,55 @@ def check_permission(user: UserInDB, allowed_roles: List[str], employee_id_to_ma
     raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
 
 def check_admin_hr_permission(user: UserInDB):
-    if user.role not in ["admin", "hr_manager"]:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Requires Admin or HR Manager role.")
+    """Requires an administrative role (see ``ADMIN_HR_ROLES``)."""
+    if user.role not in ADMIN_HR_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Requires an administrative role (one of: {', '.join(sorted(ADMIN_HR_ROLES))}).",
+        )
 
 # --- API Endpoints for Goals (`/goals`) ---
 
-@router.post("/goals/", response_model=GoalResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/goals/", response_model=GoalResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("performance"))])
 def create_goal_endpoint(
     goal_data: GoalCreate,
     db: Session = Depends(get_db),
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     # Verify employee_id exists
-    if not employees_crud.get_employee(db, employee_id=goal_data.employee_id):
+    employee = employees_crud.get_employee(db, employee_id=goal_data.employee_id)
+    if not employee:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Employee with ID {goal_data.employee_id} not found.")
 
-    # Manager or user themselves can set goal for the user? Or Admin/HR?
-    # For now, assume if set_by_id is not provided, it's current user.
-    # Permission to set for OTHERS can be stricter.
+    # Who may set a goal for WHOM.
+    #
+    # The previous check only looked at ``set_by_id``, so any authenticated
+    # employee could create a goal on a colleague's record simply by naming
+    # that colleague's employee_id — the target was never authorised. The
+    # target is now checked too: a user may only set a goal on their own
+    # employee record, unless they are Admin/HR.
+    #
+    # The Employee table has no user_id column, so "own record" is resolved by
+    # matching the employee's email to the authenticated user's email.
+    is_own_record = bool(
+        current_user.email and employee.email
+        and employee.email.strip().lower() == current_user.email.strip().lower()
+    )
+    if not is_own_record:
+        check_admin_hr_permission(current_user)
+
+    # A caller must not be able to attribute a goal to another setter either.
     if goal_data.set_by_id and goal_data.set_by_id != current_user.user_id:
-        check_admin_hr_permission(current_user) # Or specific manager role
+        check_admin_hr_permission(current_user)
 
     final_set_by_id = goal_data.set_by_id if goal_data.set_by_id else current_user.user_id
-
-    # Convert status string to enum if necessary (Pydantic might handle it if GoalCreate.status is Enum type)
-    # Assuming GoalCreate.status is string, matching GoalBase default.
-    if goal_data.status:
-        try:
-            GoalStatusEnum(goal_data.status) # Validate
-        except ValueError:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid goal status: {goal_data.status}")
 
     return performance_crud.create_goal(db=db, goal_data=goal_data, current_user_id=final_set_by_id)
 
 
-@router.get("/goals/employee/{employee_id}", response_model=List[GoalResponse])
+@router.get("/goals/employee/{employee_id}", response_model=List[GoalResponse],
+            dependencies=[Depends(require_module_read("performance"))])
 def read_employee_goals_endpoint(
     employee_id: str,
     status_filter: Optional[GoalStatusEnum] = None, # FastAPI handles string-to-enum for query params
@@ -82,7 +116,8 @@ def read_employee_goals_endpoint(
     return performance_crud.get_goals_for_employee(db=db, employee_id=employee_id, status=status_filter)
 
 
-@router.get("/goals/{goal_id}", response_model=GoalResponse)
+@router.get("/goals/{goal_id}", response_model=GoalResponse,
+            dependencies=[Depends(require_module_read("performance"))])
 def read_goal_endpoint(
     goal_id: int,
     db: Session = Depends(get_db),
@@ -95,7 +130,8 @@ def read_goal_endpoint(
     return db_goal
 
 
-@router.put("/goals/{goal_id}", response_model=GoalResponse)
+@router.put("/goals/{goal_id}", response_model=GoalResponse,
+            dependencies=[Depends(require_module_write("performance"))])
 def update_goal_endpoint(
     goal_id: int,
     goal_data: GoalUpdate,
@@ -123,7 +159,8 @@ def update_goal_endpoint(
     return updated_goal
 
 
-@router.delete("/goals/{goal_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/goals/{goal_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("performance"))])
 def delete_goal_endpoint(
     goal_id: int,
     db: Session = Depends(get_db),
@@ -147,7 +184,8 @@ def delete_goal_endpoint(
 
 # --- API Endpoints for Review Cycles (`/review-cycles`) --- (Typically Admin/HR)
 
-@router.post("/review-cycles/", response_model=ReviewCycleResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/review-cycles/", response_model=ReviewCycleResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("performance"))])
 def create_review_cycle_endpoint(
     rc_data: ReviewCycleCreate,
     db: Session = Depends(get_db),
@@ -161,24 +199,31 @@ def create_review_cycle_endpoint(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Review cycle with this name already exists.")
 
 
-@router.get("/review-cycles/", response_model=List[ReviewCycleResponse])
+@router.get("/review-cycles/", response_model=List[ReviewCycleResponse],
+            dependencies=[Depends(require_module_read("performance"))])
 def read_review_cycles_endpoint(
     is_active: Optional[bool] = None,
-    db: Session = Depends(get_db)
-    # No specific permission, could be public info or restricted if sensitive
+    db: Session = Depends(get_db),
+    current_user: UserInDB = Depends(get_current_active_user),
 ):
     return performance_crud.get_review_cycles(db=db, is_active=is_active)
 
 
-@router.get("/review-cycles/{rc_id}", response_model=ReviewCycleResponse)
-def read_review_cycle_endpoint(rc_id: int, db: Session = Depends(get_db)):
+@router.get("/review-cycles/{rc_id}", response_model=ReviewCycleResponse,
+            dependencies=[Depends(require_module_read("performance"))])
+def read_review_cycle_endpoint(
+    rc_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserInDB = Depends(get_current_active_user),
+):
     db_rc = performance_crud.get_review_cycle(db, rc_id=rc_id)
     if db_rc is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Review cycle not found")
     return db_rc
 
 
-@router.put("/review-cycles/{rc_id}", response_model=ReviewCycleResponse)
+@router.put("/review-cycles/{rc_id}", response_model=ReviewCycleResponse,
+            dependencies=[Depends(require_module_write("performance"))])
 def update_review_cycle_endpoint(
     rc_id: int,
     rc_data: ReviewCycleUpdate,
@@ -197,7 +242,8 @@ def update_review_cycle_endpoint(
     return updated_rc
 
 
-@router.delete("/review-cycles/{rc_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/review-cycles/{rc_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("performance"))])
 def delete_review_cycle_endpoint(
     rc_id: int,
     db: Session = Depends(get_db),
@@ -211,7 +257,8 @@ def delete_review_cycle_endpoint(
 
 # --- API Endpoints for Performance Reviews (`/reviews`) ---
 
-@router.post("/reviews/", response_model=PerformanceReviewResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/reviews/", response_model=PerformanceReviewResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("performance"))])
 def create_performance_review_endpoint(
     pr_data: PerformanceReviewCreate,
     db: Session = Depends(get_db),
@@ -244,7 +291,8 @@ def create_performance_review_endpoint(
     return performance_crud.create_performance_review(db=db, pr_data=final_pr_data, current_user_id=current_user.user_id)
 
 
-@router.get("/reviews/employee/{employee_id}", response_model=List[PerformanceReviewResponse])
+@router.get("/reviews/employee/{employee_id}", response_model=List[PerformanceReviewResponse],
+            dependencies=[Depends(require_module_read("performance"))])
 def read_employee_reviews_endpoint(
     employee_id: str,
     cycle_id: Optional[int] = None,
@@ -257,7 +305,8 @@ def read_employee_reviews_endpoint(
     return performance_crud.get_performance_reviews_for_employee(db=db, employee_id=employee_id, cycle_id=cycle_id)
 
 
-@router.get("/reviews/reviewer/me", response_model=List[PerformanceReviewResponse])
+@router.get("/reviews/reviewer/me", response_model=List[PerformanceReviewResponse],
+            dependencies=[Depends(require_module_read("performance"))])
 def read_my_managed_reviews_endpoint(
     cycle_id: Optional[int] = None,
     db: Session = Depends(get_db),
@@ -267,7 +316,8 @@ def read_my_managed_reviews_endpoint(
     return performance_crud.get_performance_reviews_by_reviewer(db=db, reviewer_id=current_user.user_id, cycle_id=cycle_id)
 
 
-@router.get("/reviews/{pr_id}", response_model=PerformanceReviewResponse)
+@router.get("/reviews/{pr_id}", response_model=PerformanceReviewResponse,
+            dependencies=[Depends(require_module_read("performance"))])
 def read_performance_review_endpoint(
     pr_id: int,
     db: Session = Depends(get_db),
@@ -287,7 +337,8 @@ def read_performance_review_endpoint(
     return db_pr
 
 
-@router.put("/reviews/{pr_id}", response_model=PerformanceReviewResponse)
+@router.put("/reviews/{pr_id}", response_model=PerformanceReviewResponse,
+            dependencies=[Depends(require_module_write("performance"))])
 def update_performance_review_endpoint(
     pr_id: int,
     pr_data: PerformanceReviewUpdate,
@@ -341,7 +392,8 @@ def update_performance_review_endpoint(
     return updated_pr
 
 
-@router.delete("/reviews/{pr_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/reviews/{pr_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("performance"))])
 def delete_performance_review_endpoint(
     pr_id: int,
     db: Session = Depends(get_db),

@@ -16,6 +16,8 @@ class Partner(Base):
     website_url = Column(String)
     services_offered = Column(Text)
     collaboration_start_date = Column(String)
+    collaboration_end_date = Column(String)
+    partner_type = Column(String)
     status = Column(String)
     notes = Column(Text)
     created_at = Column(String)

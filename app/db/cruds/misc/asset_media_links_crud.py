@@ -16,10 +16,13 @@ class AssetMediaLinksCRUD(GenericCRUD):
     """
 
     def __init__(self, db_path: Optional[str] = None):
-        super().__init__(table_name="AssetMediaLinks", primary_key="link_id", db_path=db_path)
-        # Additional table names used in joins
-        self.media_items_table = "MediaItems"
-        self.assets_table = "CompanyAssets"
+        super().__init__(table_name="asset_media_links", primary_key="link_id", db_path=db_path)
+        # Additional table names used in joins. These are the snake_case names
+        # created by the initial migration; the PascalCase spellings used before
+        # ("MediaItems", "CompanyAssets") do not exist, so the join in
+        # ``get_media_links_for_asset`` raised "no such table".
+        self.media_items_table = "media_items"
+        self.assets_table = "company_assets"
 
 
     def _execute_query(self, query: str, params: tuple = (), conn: Optional[sqlite3.Connection] = None, fetch_one: bool = False, commit: bool = False) -> Any:
@@ -108,7 +111,7 @@ class AssetMediaLinksCRUD(GenericCRUD):
                 aml.link_id, aml.asset_id, aml.media_item_id, aml.display_order, aml.alt_text, aml.created_at AS link_created_at,
                 mi.title AS media_title, mi.description AS media_description, mi.item_type AS media_item_type,
                 mi.filepath AS media_filepath, mi.url AS media_url, mi.thumbnail_path AS media_thumbnail_path,
-                mi.metadata_json AS media_metadata_json, mi.created_at AS media_created_at
+                mi.media_metadata AS media_metadata_json, mi.created_at AS media_created_at
             FROM {self.table_name} aml
             JOIN {self.media_items_table} mi ON aml.media_item_id = mi.media_item_id
             WHERE aml.asset_id = ?
@@ -155,9 +158,15 @@ class AssetMediaLinksCRUD(GenericCRUD):
             Optional[Dict[str, Any]]: The link data, or None if not found.
         """
         try:
-            # GenericCRUD's read method can be used here if it returns a dict.
-            # Assuming it does based on typical CRUD patterns.
-            return self.read(link_id, conn=conn)
+            # ``GenericCRUD`` has no ``read`` method — it exposes
+            # ``get_by_id(table_name, id_column, item_id, conn)``. The previous
+            # call raised ``AttributeError`` on every lookup, which the
+            # ``except`` below swallowed into a ``None``: reading a link by its
+            # id always reported "not found", so the asset gallery could never
+            # resolve a link it had just created.
+            return self.get_by_id(
+                self.table_name, self.primary_key, link_id, conn=conn
+            )
         except Exception as e:
             logger.error(f"Error fetching media link by link_id '{link_id}': {e}")
             return None
@@ -208,8 +217,14 @@ class AssetMediaLinksCRUD(GenericCRUD):
             bool: True if deletion was successful, False otherwise.
         """
         try:
-            # GenericCRUD's delete method used here.
-            success = self.delete(link_id, conn=conn)
+            # ``GenericCRUD`` has no ``delete`` method — it exposes
+            # ``delete_by_id(table_name, id_column, item_id, conn)``. The previous
+            # call raised ``AttributeError``, swallowed into ``False``: a link
+            # could never be removed from an asset, so the gallery's "remove"
+            # button silently did nothing.
+            success = self.delete_by_id(
+                self.table_name, self.primary_key, link_id, conn=conn
+            )
             if success:
                 logger.info(f"Media link '{link_id}' unlinked successfully.")
             else:
@@ -304,8 +319,21 @@ class AssetMediaLinksCRUD(GenericCRUD):
         cursor = db_conn.cursor()
 
         try:
+            # Two-phase renumbering.
+            #
+            # ``UNIQUE (asset_id, display_order)`` makes a naive loop fail as
+            # soon as two links swap positions: moving link B to 0 while link A
+            # still holds 0 raises IntegrityError, and the whole reorder is
+            # lost. Every link of the asset is therefore parked on a temporary
+            # negative position first, then written to its final one. Negative
+            # values cannot collide with a real position (which is >= 0), so the
+            # intermediate state is always valid.
+            cursor.execute(
+                f"UPDATE {self.table_name} SET display_order = -1 - link_id WHERE asset_id = ?",
+                (asset_id,),
+            )
+
             for i, media_item_id in enumerate(ordered_media_item_ids):
-                # We assume 'updated_at' is not on AssetMediaLinks as per schema in prompt. If it were, it should be updated too.
                 update_query = f"UPDATE {self.table_name} SET display_order = ? WHERE asset_id = ? AND media_item_id = ?"
                 cursor.execute(update_query, (i, asset_id, media_item_id))
 

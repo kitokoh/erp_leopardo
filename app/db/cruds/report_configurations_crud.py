@@ -4,7 +4,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Dict, Optional, Any
 
-from ..database_manager import get_db_connection
+from app.db.connection import get_raw_sqlite_connection
 # GenericCRUD might not be directly used if methods are highly custom,
 # but can be a base if some simple operations align.
 # For this, operations are quite custom due to multiple tables.
@@ -13,15 +13,30 @@ from ..database_manager import get_db_connection
 # Configure logging
 logger = logging.getLogger(__name__)
 
+# The module used to import ``get_db_connection`` from ``..database_manager``,
+# a module that does not exist (``app/db/database_manager.py`` was never
+# created). The import raised ModuleNotFoundError, so ``app.api.reports`` could
+# not be imported at all and the whole reports router was absent from the API.
+# The real helper is ``get_raw_sqlite_connection`` in ``app.db.connection``: the
+# CRUD below is written against the sqlite3 DB-API (``conn.cursor()``, ``?``
+# placeholders, ``dict(row)``), which is exactly what that helper returns.
+def get_db_connection(db_path: Optional[str] = None):
+    """Returns a raw sqlite3 connection (row_factory=Row, foreign keys ON)."""
+    return get_raw_sqlite_connection(db_path)
+
+
 class ReportConfigurationsCRUD:
     """
     CRUD operations for ReportConfigurations and related tables.
     """
     def __init__(self, db_path: Optional[str] = None):
         self.db_path = db_path
-        self.main_table = "ReportConfigurations"
-        self.fields_table = "ReportConfigFields"
-        self.filters_table = "ReportConfigFilters"
+        # snake_case names, as created by the initial migration. The PascalCase
+        # spellings used before ("ReportConfigurations", ...) do not exist, so
+        # every query raised "no such table".
+        self.main_table = "report_configurations"
+        self.fields_table = "report_config_fields"
+        self.filters_table = "report_config_filters"
 
     def _execute_query(self, query: str, params: tuple = (), conn: Optional[sqlite3.Connection] = None, fetch_one: bool = False, fetch_all: bool = False, commit: bool = False) -> Any:
         """Helper to execute queries, managing connection if not provided."""

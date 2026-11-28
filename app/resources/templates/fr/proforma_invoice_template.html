@@ -5,22 +5,35 @@
     <title>Facture Proforma</title>
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@300;400;700&display=swap');
+        /*
+         * The page box must be declared, and the container must fit inside it.
+         * The container used to be a fixed 800px wide with 40px of padding —
+         * 880px in total, wider than an A4 page (794px at 96dpi). WeasyPrint
+         * therefore clipped the right-hand side: the "Total" column of the items
+         * table and the whole "Montant Total" line were rendered off the page,
+         * so a proforma went out with no grand total on it.
+         */
+        @page {
+            size: A4;
+            margin: 12mm 10mm;
+        }
         body {
             font-family: 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
             margin: 0;
             padding: 0;
-            background-color: #f4f4f4;
+            background-color: #ffffff;
             color: #333;
             font-size: 12px;
             line-height: 1.6;
         }
         .container {
-            width: 800px; /* Fixed width for better PDF rendering consistency */
-            margin: 30px auto;
+            width: 100%;
+            max-width: 100%;
+            margin: 0;
             background-color: #fff;
-            padding: 40px;
-            border-radius: 8px;
-            box-shadow: 0 4px 10px rgba(0,0,0,0.1);
+            padding: 0;
+            border-radius: 0;
+            box-shadow: none;
         }
         .header {
             display: flex;
@@ -185,10 +198,9 @@
             <p><strong>{{ labels.project_id_label | default('ID Projet :') }}</strong> {{ project.identifier | default(project.name) | default('N/A') }}</p>
             <p><strong>{{ labels.payment_terms_label | default('Conditions de Paiement :') }}</strong> {{ doc.payment_terms | default('N/A') }}</p>
             <p><strong>{{ labels.delivery_terms_label | default('Conditions de Livraison :') }}</strong> {{ doc.delivery_terms | default('N/A') }}</p>
-            {% if doc.incoterms and doc.incoterms != 'N/A' %}
-            <p><strong>{{ labels.incoterms | default('Incoterms :') }}</strong> {{ doc.incoterms }}{% if doc.named_place_of_delivery and doc.named_place_of_delivery != 'N/A' %} - {{ doc.named_place_of_delivery }}{% endif %}</p>
-
-            {% endif %}
+            {{#if doc.incoterms}}
+            <p><strong>{{ labels.incoterms | default('Incoterms :') }}</strong> {{ doc.incoterms }}{{#if doc.named_place_of_delivery}} - {{ doc.named_place_of_delivery }}{{/if}}</p>
+            {{/if}}
         </div>
 
         <table>

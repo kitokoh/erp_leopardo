@@ -94,6 +94,10 @@ schedule = "^1.2.2"
 
 [tool.pytest.ini_options]
 norecursedirs = ["app/b2c", "app/tests"]
+# The media manager exposes ``async def`` operations; without this the async
+# tests are reported as "async def functions are not natively supported" and
+# never run.
+asyncio_mode = "auto"
 
 [build-system]
 requires = ["poetry-core>=2.0.0,<3.0.0"]

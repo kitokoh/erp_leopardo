@@ -11,6 +11,7 @@ from .models import (
     UserInDB
 )
 from .auth import get_current_active_user
+from app.security.access import require_module_read, require_module_write
 from app.core import config
 from app.utils.text_extraction import extract_text_from_pdf, parse_invoice_text
 from app.db.session_manager import get_db
@@ -29,7 +30,8 @@ def format_facture_response(db_facture_dict: dict, request: Request) -> CompanyF
     return CompanyFactureReadPydantic(**db_facture_dict)
 
 
-@router.get("", response_model=List[CompanyFactureReadPydantic])
+@router.get("", response_model=List[CompanyFactureReadPydantic],
+            dependencies=[Depends(require_module_read("invoices"))])
 async def list_company_factures_api(
     request: Request,
     original_file_name_like: Optional[str] = Query(None, description="Filter by original file name (case-insensitive, partial match)"),
@@ -54,7 +56,8 @@ async def list_company_factures_api(
     return [format_facture_response(facture_dict, request) for facture_dict in db_factures_list]
 
 
-@router.post("/upload", response_model=CompanyFactureReadPydantic, status_code=201)
+@router.post("/upload", response_model=CompanyFactureReadPydantic, status_code=201,
+             dependencies=[Depends(require_module_write("invoices"))])
 async def upload_company_facture_api(
     request: Request,
     file: UploadFile = File(..., description="The facture file to upload (PDF, JPG, PNG)"),
@@ -146,7 +149,8 @@ async def upload_company_facture_api(
     return format_facture_response(db_facture, request)
 
 
-@router.get("/{facture_id}", response_model=CompanyFactureReadPydantic)
+@router.get("/{facture_id}", response_model=CompanyFactureReadPydantic,
+            dependencies=[Depends(require_module_read("invoices"))])
 async def get_company_facture_api(
     request: Request,
     facture_id: int = Path(..., description="The ID of the company facture to retrieve"),
@@ -158,7 +162,8 @@ async def get_company_facture_api(
     return format_facture_response(db_facture, request)
 
 
-@router.delete("/{facture_id}", status_code=204)
+@router.delete("/{facture_id}", status_code=204,
+               dependencies=[Depends(require_module_write("invoices"))])
 async def delete_company_facture_api(
     facture_id: int = Path(..., description="The ID of the company facture to soft delete"),
     current_user: UserInDB = Depends(get_current_active_user)

@@ -8,15 +8,21 @@ from . import models # Corrected based on typical FastAPI structure if main.py i
 # If invoices_crud.py is in /db/cruds/ and this file is in /api/
 # The path would be from ..db.cruds import invoices_crud
 from app.db.cruds.invoices import invoices_crud
+from app.security.access import require_module_read, require_module_write
 
 
 router = APIRouter(
     prefix="/invoices",
     tags=["Invoices"],
     responses={404: {"description": "Not found"}},
+    # Invoices are accounting documents: every known role may read them, only
+    # administrators may create / modify / delete them. Declared on the router
+    # so the whole module is covered at once.
+    dependencies=[Depends(require_module_read("invoices"))],
 )
 
-@router.post("/", response_model=models.Invoice, status_code=201)
+@router.post("/", response_model=models.Invoice, status_code=201,
+             dependencies=[Depends(require_module_write("invoices"))])
 async def create_invoice(invoice_data: models.InvoiceCreate):
     """
     Create a new invoice.
@@ -45,7 +51,8 @@ async def get_invoice(invoice_id: str = Path(..., title="The ID of the invoice t
         raise HTTPException(status_code=404, detail="Invoice not found")
     return invoice
 
-@router.get("/", response_model=List[models.Invoice])
+@router.get("/", response_model=models.InvoicePage,
+            dependencies=[Depends(require_module_read("invoices"))])
 async def list_invoices(
     payment_status: Optional[str] = Query(None, description="Filter by payment status"),
     client_id: Optional[str] = Query(None, description="Filter by client ID"),
@@ -60,6 +67,11 @@ async def list_invoices(
 ):
     """
     List all invoices with optional filtering, sorting, and pagination.
+
+    The response carries ``total`` (every matching row, before pagination) and
+    ``has_more``, so a client can build a real pager. The filters, the sort and
+    the pagination are applied in SQL, and the count uses the same predicate as
+    the page, so the two can never disagree.
     """
     filters = {}
     if payment_status:
@@ -83,9 +95,18 @@ async def list_invoices(
         limit=limit,
         offset=offset
     )
-    return invoices
+    total = invoices_crud.count_invoices(filters=filters if filters else None)
+    return {
+        "invoices": invoices,
+        "total": total,
+        "count": len(invoices),
+        "skip": offset,
+        "limit": limit,
+        "has_more": offset + len(invoices) < total,
+    }
 
-@router.put("/{invoice_id}", response_model=models.Invoice)
+@router.put("/{invoice_id}", response_model=models.Invoice,
+            dependencies=[Depends(require_module_write("invoices"))])
 async def update_invoice_details(
     invoice_id: str,
     invoice_update_data: models.InvoiceUpdate
@@ -113,7 +134,8 @@ async def update_invoice_details(
         raise HTTPException(status_code=404, detail="Invoice updated but could not be retrieved.")
     return updated_invoice
 
-@router.delete("/{invoice_id}", status_code=204)
+@router.delete("/{invoice_id}", status_code=204,
+               dependencies=[Depends(require_module_write("invoices"))])
 async def delete_invoice_record(invoice_id: str):
     """
     Delete an invoice.

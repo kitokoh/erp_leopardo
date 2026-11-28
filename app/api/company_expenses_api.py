@@ -10,12 +10,16 @@ from .models import (
 )
 from .auth import get_current_active_user
 from app.db.session_manager import get_db
+from app.security.access import require_module_read, require_module_write
 
 
 router = APIRouter(
     prefix="/api/company-expenses", # Using kebab-case for URL prefix
     tags=["Company Expenses"],
     responses={404: {"description": "Not found"}},
+    # An expense is a money movement: every known role may read it, only
+    # administrators may record or change one.
+    dependencies=[Depends(require_module_read("expenses"))],
 )
 
 def format_expense_response(db_expense_dict: Dict[str, Any], request: Request) -> CompanyExpenseReadPydantic:
@@ -43,7 +47,8 @@ def format_expense_response(db_expense_dict: Dict[str, Any], request: Request) -
     )
     return response_model
 
-@router.post("", response_model=CompanyExpenseReadPydantic, status_code=201)
+@router.post("", response_model=CompanyExpenseReadPydantic, status_code=201,
+             dependencies=[Depends(require_module_write("expenses"))])
 async def create_company_expense_api(
     request: Request,
     expense_in: CompanyExpenseCreatePydantic,
@@ -125,7 +130,8 @@ async def list_company_expenses_api(
 
     return [format_expense_response(expense_dict, request) for expense_dict in db_expenses_list]
 
-@router.put("/{expense_id}", response_model=CompanyExpenseReadPydantic)
+@router.put("/{expense_id}", response_model=CompanyExpenseReadPydantic,
+            dependencies=[Depends(require_module_write("expenses"))])
 async def update_company_expense_api(
     request: Request,
     expense_id: int,
@@ -168,7 +174,8 @@ async def update_company_expense_api(
 
     return format_expense_response(updated_db_expense, request)
 
-@router.delete("/{expense_id}", status_code=204)
+@router.delete("/{expense_id}", status_code=204,
+               dependencies=[Depends(require_module_write("expenses"))])
 async def delete_company_expense_api(
     expense_id: int = Path(..., description="The ID of the company expense to soft delete"),
     current_user: UserInDB = Depends(get_current_active_user)
@@ -185,7 +192,8 @@ async def delete_company_expense_api(
 
     return
 
-@router.post("/{expense_id}/link-facture", response_model=CompanyExpenseReadPydantic)
+@router.post("/{expense_id}/link-facture", response_model=CompanyExpenseReadPydantic,
+             dependencies=[Depends(require_module_write("expenses"))])
 async def link_facture_to_expense_api(
     request_obj: Request,
     expense_id: int,
@@ -219,7 +227,8 @@ async def link_facture_to_expense_api(
 
     return format_expense_response(updated_expense, request_obj)
 
-@router.delete("/{expense_id}/unlink-facture", response_model=CompanyExpenseReadPydantic)
+@router.delete("/{expense_id}/unlink-facture", response_model=CompanyExpenseReadPydantic,
+               dependencies=[Depends(require_module_write("expenses"))])
 async def unlink_facture_from_expense_api(
     request_obj: Request,
     expense_id: int,
@@ -248,7 +257,8 @@ async def unlink_facture_from_expense_api(
 
     return format_expense_response(updated_expense, request_obj)
 
-@router.post("/from-facture", response_model=CompanyExpenseReadPydantic, status_code=201)
+@router.post("/from-facture", response_model=CompanyExpenseReadPydantic, status_code=201,
+             dependencies=[Depends(require_module_write("expenses"))])
 async def create_expense_from_confirmed_facture_data_api(
     request: Request,
     expense_data: CompanyExpenseCreatePydantic,

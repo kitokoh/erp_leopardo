@@ -1,8 +1,15 @@
 from fastapi import APIRouter, HTTPException, Depends
 from typing import List
-import app.db as db_manager  # Assuming db.py is accessible in the parent directory
 from .models import TemplateInfo, UserInDB, TemplateVisibilityInfo, UpdateTemplateVisibilityRequest # Added new models
 from .auth import get_current_active_user
+from app.security.access import require_module_read, require_module_write
+from app.db.cruds.misc import application_settings_crud, templates_crud
+
+# The module used to call ``app.db.get_all_templates`` / ``get_setting`` /
+# ``set_setting``. ``app.db`` exports none of them (it only re-exports the
+# connection helpers), so every route of this router answered 500 with
+# "module 'app.db' has no attribute 'get_all_templates'". The real functions
+# live in the CRUD modules imported above.
 
 router = APIRouter(
     prefix="/api/templates",
@@ -10,14 +17,15 @@ router = APIRouter(
     responses={404: {"description": "Not found"}},
 )
 
-@router.get("/visibility_settings", response_model=List[TemplateVisibilityInfo])
+@router.get("/visibility_settings", response_model=List[TemplateVisibilityInfo],
+            dependencies=[Depends(require_module_read("templates"))])
 async def get_template_visibility_settings(current_user: UserInDB = Depends(get_current_active_user)):
     '''
     Lists all available document templates along with their current visibility status.
     '''
     try:
         # Pass apply_visibility_filter=False to get all templates for the settings UI
-        all_db_templates = db_manager.get_all_templates(apply_visibility_filter=False)
+        all_db_templates = templates_crud.get_all_templates(apply_visibility_filter=False)
         if all_db_templates is None: # Should be an empty list if no templates, but good to be safe
             all_db_templates = []
 
@@ -29,7 +37,7 @@ async def get_template_visibility_settings(current_user: UserInDB = Depends(get_
 
             visibility_key = f"template_visibility_{template_id}_enabled"
             # Ensure default is 'True' as string for get_setting
-            is_visible_str = db_manager.get_setting(visibility_key, default='True')
+            is_visible_str = application_settings_crud.get_setting(visibility_key, default='True')
             is_visible_bool = is_visible_str.lower() == 'true'
 
             response_templates.append(
@@ -47,7 +55,8 @@ async def get_template_visibility_settings(current_user: UserInDB = Depends(get_
         print(f"Error in get_template_visibility_settings: {e}")
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred: {str(e)}")
 
-@router.post("/visibility_settings")
+@router.post("/visibility_settings",
+             dependencies=[Depends(require_module_write("templates"))])
 async def set_template_visibility_settings(
     request: UpdateTemplateVisibilityRequest,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -58,13 +67,14 @@ async def set_template_visibility_settings(
     try:
         for item in request.preferences:
             visibility_key = f"template_visibility_{item.template_id}_enabled"
-            db_manager.set_setting(visibility_key, str(item.is_visible))
+            application_settings_crud.set_setting(visibility_key, str(item.is_visible))
         return {"message": "Template visibility settings updated successfully."}
     except Exception as e:
         print(f"Error in set_template_visibility_settings: {e}")
         raise HTTPException(status_code=500, detail=f"An unexpected error occurred: {str(e)}")
 
-@router.get("", response_model=List[TemplateInfo])
+@router.get("", response_model=List[TemplateInfo],
+            dependencies=[Depends(require_module_read("templates"))])
 async def list_templates(
     template_type: str = None, # Optional filter by template_type
     language_code: str = None,  # Optional filter by language_code
@@ -78,7 +88,7 @@ async def list_templates(
     try:
         # Use the existing db_manager function to get all templates
         # It already supports filtering by type and language if needed
-        db_templates = db_manager.get_all_templates(
+        db_templates = templates_crud.get_all_templates(
             template_type_filter=template_type,
             language_code_filter=language_code
         )

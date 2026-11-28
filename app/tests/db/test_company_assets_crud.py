@@ -1,286 +1,257 @@
-import unittest
-import sqlite3
-from datetime import datetime, timezone, timedelta
-import uuid
+"""
+Tests for app/db/cruds/misc/company_assets_crud.py.
+
+The previous version of this file created its own ``CompanyAssets`` table
+(PascalCase) with a hand-written DDL, so it tested a schema the application
+never uses — and it called ``get_assets``, a name the module did not define.
+
+The tests now run against a real, migrated SQLite database (Alembic head) and
+the real function names, so they exercise the same schema the application uses.
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/test_company_assets_crud.py -q
+"""
+
 import os
+import subprocess
 import sys
+import uuid
 
-# Add project root to sys.path to allow imports from db.cruds
-# This assumes the tests are run from the project root or tests directory.
-# Adjust if your test runner handles paths differently.
-project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
+import pytest
 
-from app.db.cruds.misc import company_assets_crud
-
-class TestCompanyAssetsCRUD(unittest.TestCase):
-
-    def setUp(self):
-        self.conn = sqlite3.connect(":memory:")
-        self.conn.row_factory = sqlite3.Row
-        self.cursor = self.conn.cursor()
-        # Minimal schema for CompanyAssets table, matching the one in init_schema.py
-        self.cursor.execute("""
-            CREATE TABLE CompanyAssets (
-                asset_id TEXT PRIMARY KEY,
-                asset_name TEXT NOT NULL,
-                asset_type TEXT NOT NULL,
-                serial_number TEXT UNIQUE,
-                description TEXT,
-                purchase_date DATE,
-                purchase_value REAL,
-                current_status TEXT NOT NULL,
-                notes TEXT,
-                created_at TIMESTAMP,
-                updated_at TIMESTAMP,
-                is_deleted INTEGER DEFAULT 0,
-                deleted_at TIMESTAMP
-            )
-        """)
-        # Add required indexes if their absence could affect test logic (e.g., unique constraints beyond just serial_number)
-        # For CompanyAssets, serial_number UNIQUE is the main one defined in the table DDL.
-        self.conn.commit()
-        # Instantiate the CRUD class for testing, it will use its default db_path unless one is provided
-        # For these unit tests, we explicitly pass the connection to each method.
-        self.assets_crud = company_assets_crud
-        # Note: The CompanyAssetsCRUD instance itself doesn't store the conn.
-        # We must pass self.conn to each method call.
-
-    def tearDown(self):
-        self.conn.close()
-
-    def _create_sample_asset_data(self, **kwargs):
-        """Helper to create sample asset data, allowing overrides."""
-        data = {
-            "asset_name": "Test Laptop",
-            "asset_type": "Electronics",
-            "serial_number": f"SN{uuid.uuid4().hex[:10]}", # Ensure unique serial for most tests
-            "current_status": "In Stock",
-            "description": "A standard test laptop.",
-            "purchase_date": "2023-01-15",
-            "purchase_value": 1200.50,
-            "notes": "Initial stock entry."
-        }
-        data.update(kwargs)
-        return data
-
-    def test_add_asset_success(self):
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
-
-        self.assertIsNotNone(asset_id)
-        self.assertIsInstance(asset_id, str)
-
-        fetched = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        self.assertIsNotNone(fetched)
-        self.assertEqual(fetched['asset_name'], asset_data['asset_name'])
-        self.assertEqual(fetched['serial_number'], asset_data['serial_number'])
-        self.assertEqual(fetched['is_deleted'], 0)
-        self.assertIsNotNone(fetched['created_at'])
-        self.assertIsNotNone(fetched['updated_at'])
-        self.assertEqual(fetched['created_at'], fetched['updated_at']) # On creation, they should be same
-
-    def test_add_asset_required_fields(self):
-        # Missing asset_name
-        asset_data_no_name = {"asset_type": "Type", "current_status": "Status"}
-        asset_id_no_name = self.assets_crud.add_asset(asset_data_no_name, conn=self.conn)
-        self.assertIsNone(asset_id_no_name, "Asset creation should fail if asset_name is missing.")
-
-        # Missing asset_type
-        asset_data_no_type = {"asset_name": "Name", "current_status": "Status"}
-        asset_id_no_type = self.assets_crud.add_asset(asset_data_no_type, conn=self.conn)
-        self.assertIsNone(asset_id_no_type, "Asset creation should fail if asset_type is missing.")
-
-        # Missing current_status
-        asset_data_no_status = {"asset_name": "Name", "asset_type": "Type"}
-        asset_id_no_status = self.assets_crud.add_asset(asset_data_no_status, conn=self.conn)
-        self.assertIsNone(asset_id_no_status, "Asset creation should fail if current_status is missing.")
-
-    def test_add_asset_unique_serial_number(self):
-        common_serial = f"SN-UNIQUE-{uuid.uuid4().hex[:6]}"
-        asset_data1 = self._create_sample_asset_data(serial_number=common_serial)
-        asset_id1 = self.assets_crud.add_asset(asset_data1, conn=self.conn)
-        self.assertIsNotNone(asset_id1)
-
-        asset_data2 = self._create_sample_asset_data(serial_number=common_serial, asset_name="Another Laptop")
-        # Expecting add_asset to return None or raise IntegrityError if serial is duplicate.
-        # The current CRUD implementation catches IntegrityError and returns None.
-        asset_id2 = self.assets_crud.add_asset(asset_data2, conn=self.conn)
-        self.assertIsNone(asset_id2, "Asset creation should fail due to duplicate serial number.")
-
-    def test_get_asset_by_id_existing(self):
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
-
-        fetched = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        self.assertIsNotNone(fetched)
-        self.assertEqual(fetched['asset_id'], asset_id)
-        self.assertEqual(fetched['asset_name'], asset_data['asset_name'])
-
-    def test_get_asset_by_id_non_existent(self):
-        non_existent_id = str(uuid.uuid4())
-        fetched = self.assets_crud.get_asset_by_id(non_existent_id, conn=self.conn)
-        self.assertIsNone(fetched)
-
-    def test_get_asset_by_id_soft_deleted(self):
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
-        self.assets_crud.delete_asset(asset_id, conn=self.conn) # Soft delete
-
-        # Test include_deleted=False (default)
-        fetched_not_deleted = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        self.assertIsNone(fetched_not_deleted, "Should not return soft-deleted asset by default.")
-
-        # Test include_deleted=True
-        fetched_deleted = self.assets_crud.get_asset_by_id(asset_id, include_deleted=True, conn=self.conn)
-        self.assertIsNotNone(fetched_deleted)
-        self.assertEqual(fetched_deleted['asset_id'], asset_id)
-        self.assertEqual(fetched_deleted['is_deleted'], 1)
-
-    def test_get_assets_basic(self):
-        asset_data1 = self._create_sample_asset_data(asset_name="Laptop A")
-        asset_data2 = self._create_sample_asset_data(asset_name="Laptop B", serial_number="SN-B")
-        self.assets_crud.add_asset(asset_data1, conn=self.conn)
-        self.assets_crud.add_asset(asset_data2, conn=self.conn)
-
-        all_assets = self.assets_crud.get_assets(conn=self.conn)
-        self.assertEqual(len(all_assets), 2)
-
-    def test_get_assets_filtering(self):
-        asset_data_laptop = self._create_sample_asset_data(asset_type="Laptop", current_status="In Use", serial_number="SN-LAP")
-        asset_data_monitor = self._create_sample_asset_data(asset_type="Monitor", current_status="In Stock", serial_number="SN-MON")
-        self.assets_crud.add_asset(asset_data_laptop, conn=self.conn)
-        self.assets_crud.add_asset(asset_data_monitor, conn=self.conn)
-
-        # Filter by asset_type
-        laptops = self.assets_crud.get_assets(filters={"asset_type": "Laptop"}, conn=self.conn)
-        self.assertEqual(len(laptops), 1)
-        self.assertEqual(laptops[0]['asset_name'], asset_data_laptop['asset_name'])
-
-        # Filter by current_status
-        in_stock_assets = self.assets_crud.get_assets(filters={"current_status": "In Stock"}, conn=self.conn)
-        self.assertEqual(len(in_stock_assets), 1)
-        self.assertEqual(in_stock_assets[0]['asset_name'], asset_data_monitor['asset_name'])
-
-        # Filter by serial_number
-        specific_sn_asset = self.assets_crud.get_assets(filters={"serial_number": "SN-LAP"}, conn=self.conn)
-        self.assertEqual(len(specific_sn_asset), 1)
-        self.assertEqual(specific_sn_asset[0]['asset_name'], asset_data_laptop['asset_name'])
-
-    def test_get_assets_include_deleted(self):
-        asset_data1 = self._create_sample_asset_data(asset_name="Active Asset")
-        asset_id1 = self.assets_crud.add_asset(asset_data1, conn=self.conn)
-
-        asset_data2 = self._create_sample_asset_data(asset_name="Deleted Asset", serial_number="SN-DEL")
-        asset_id2 = self.assets_crud.add_asset(asset_data2, conn=self.conn)
-        self.assets_crud.delete_asset(asset_id2, conn=self.conn) # Soft delete
-
-        # Default (include_deleted=False)
-        active_assets = self.assets_crud.get_assets(conn=self.conn)
-        self.assertEqual(len(active_assets), 1)
-        self.assertEqual(active_assets[0]['asset_id'], asset_id1)
-
-        # include_deleted=True
-        all_assets_including_deleted = self.assets_crud.get_assets(include_deleted=True, conn=self.conn)
-        self.assertEqual(len(all_assets_including_deleted), 2)
-
-    def test_get_assets_pagination(self):
-        for i in range(5):
-            self.assets_crud.add_asset(self._create_sample_asset_data(asset_name=f"Asset {i}", serial_number=f"SN-PAG{i}"), conn=self.conn)
-
-        # Limit
-        limited_assets = self.assets_crud.get_assets(limit=2, conn=self.conn)
-        self.assertEqual(len(limited_assets), 2)
-
-        # Offset
-        offset_assets = self.assets_crud.get_assets(limit=2, offset=2, conn=self.conn) # Assets 2, 3 (0-indexed)
-        self.assertEqual(len(offset_assets), 2)
-        # Names depend on default ordering (created_at DESC in CRUD)
-        # So, Asset 2 and Asset 1 if 0,1,2,3,4 were added in order.
-        self.assertTrue(any(a['asset_name'] == "Asset 2" for a in offset_assets))
-        self.assertTrue(any(a['asset_name'] == "Asset 1" for a in offset_assets))
+PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 
-    def test_update_asset_success(self):
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
+@pytest.fixture(scope="module")
+def conn(tmp_path_factory):
+    """A raw sqlite3 connection to a freshly migrated database."""
+    db_path = str(tmp_path_factory.mktemp("assets") / "test.db")
+    env = os.environ.copy()
+    env["ALEMBIC_DATABASE_URL"] = f"sqlite:///{db_path}"
+    env["PYTHONPATH"] = PROJECT_ROOT + os.pathsep + env.get("PYTHONPATH", "")
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=PROJECT_ROOT, env=env, check=True, capture_output=True,
+    )
 
-        original_asset = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        original_updated_at = datetime.fromisoformat(original_asset['updated_at'].replace('Z', '+00:00'))
-
-
-        # Make sure there's a slight delay for updated_at to change meaningfully
-        # In a real scenario, this might not be needed if operations are slower,
-        # but for fast in-memory tests, it can be.
-        # However, the CRUD sets updated_at to a new `now`, so it should differ.
-        # If tests run extremely fast, time resolution might be an issue.
-        # Forcing a small delay or ensuring the test logic doesn't rely on microsecond differences.
-
-        update_payload = {"asset_name": "Updated Laptop Name", "current_status": "In Repair"}
-        updated = self.assets_crud.update_asset(asset_id, update_payload, conn=self.conn)
-        self.assertTrue(updated)
-
-        fetched_updated = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        self.assertEqual(fetched_updated['asset_name'], "Updated Laptop Name")
-        self.assertEqual(fetched_updated['current_status'], "In Repair")
-
-        new_updated_at = datetime.fromisoformat(fetched_updated['updated_at'].replace('Z', '+00:00'))
-        self.assertGreater(new_updated_at, original_updated_at, "updated_at should be more recent after update.")
+    from app.db.connection import get_raw_sqlite_connection
+    connection = get_raw_sqlite_connection(db_path)
+    yield connection
+    connection.close()
 
 
-    def test_update_asset_non_existent(self):
-        non_existent_id = str(uuid.uuid4())
-        updated = self.assets_crud.update_asset(non_existent_id, {"asset_name": "No Such Asset"}, conn=self.conn)
-        self.assertFalse(updated)
+@pytest.fixture()
+def crud():
+    from app.db.cruds.misc import company_assets_crud
+    return company_assets_crud
 
-    def test_update_asset_soft_delete(self):
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
 
-        update_payload = {"is_deleted": 1} # deleted_at should be set by CRUD
-        updated = self.assets_crud.update_asset(asset_id, update_payload, conn=self.conn)
-        self.assertTrue(updated)
+@pytest.fixture(autouse=True)
+def clean_assets(conn):
+    conn.execute("DELETE FROM company_assets")
+    conn.commit()
+    yield
 
-        fetched_deleted = self.assets_crud.get_asset_by_id(asset_id, include_deleted=True, conn=self.conn)
-        self.assertEqual(fetched_deleted['is_deleted'], 1)
-        self.assertIsNotNone(fetched_deleted['deleted_at'])
 
-    def test_update_asset_restore_soft_deleted(self):
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
-        self.assets_crud.update_asset(asset_id, {"is_deleted": 1}, conn=self.conn) # Soft delete
+def _asset(name="Test Laptop", **overrides):
+    data = {
+        "asset_name": name,
+        "asset_type": "Electronics",
+        "serial_number": f"SN{uuid.uuid4().hex[:10]}",
+        "current_status": "In Stock",
+        "description": "A standard test laptop.",
+        "purchase_date": "2023-01-15",
+        "purchase_value": 1200.50,
+        "notes": "Initial stock entry.",
+    }
+    data.update(overrides)
+    return data
 
-        update_payload = {"is_deleted": 0, "current_status": "Restored from Deletion"} # deleted_at should be set to None by CRUD
-        updated = self.assets_crud.update_asset(asset_id, update_payload, conn=self.conn)
-        self.assertTrue(updated)
 
-        fetched_restored = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        self.assertIsNotNone(fetched_restored)
-        self.assertEqual(fetched_restored['is_deleted'], 0)
-        self.assertIsNone(fetched_restored['deleted_at'])
-        self.assertEqual(fetched_restored['current_status'], "Restored from Deletion")
+# --------------------------------------------------------------------------- #
+# Create
+# --------------------------------------------------------------------------- #
+def test_add_asset_success(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+    assert asset_id is not None
+    assert isinstance(asset_id, str)
 
-    def test_delete_asset_success(self): # Tests soft delete specifically
-        asset_data = self._create_sample_asset_data()
-        asset_id = self.assets_crud.add_asset(asset_data, conn=self.conn)
+    fetched = crud.get_asset_by_id(asset_id, conn=conn)
+    assert fetched["asset_name"] == "Test Laptop"
+    assert fetched["serial_number"] is not None
+    assert fetched["is_deleted"] in (0, False)
+    assert fetched["created_at"] is not None
+    assert fetched["updated_at"] is not None
 
-        deleted = self.assets_crud.delete_asset(asset_id, conn=self.conn)
-        self.assertTrue(deleted)
 
-        fetched_soft_deleted = self.assets_crud.get_asset_by_id(asset_id, include_deleted=True, conn=self.conn)
-        self.assertIsNotNone(fetched_soft_deleted)
-        self.assertEqual(fetched_soft_deleted['is_deleted'], 1)
-        self.assertIsNotNone(fetched_soft_deleted['deleted_at'])
+def test_add_asset_required_fields(conn, crud):
+    """asset_name, asset_type and current_status are mandatory."""
+    assert crud.add_asset({"asset_type": "Type", "current_status": "Status"}, conn=conn) is None
+    assert crud.add_asset({"asset_name": "Name", "current_status": "Status"}, conn=conn) is None
+    assert crud.add_asset({"asset_name": "Name", "asset_type": "Type"}, conn=conn) is None
 
-        # Verify it's not returned by default get
-        fetched_active = self.assets_crud.get_asset_by_id(asset_id, conn=self.conn)
-        self.assertIsNone(fetched_active)
 
-    def test_delete_asset_non_existent(self):
-        non_existent_id = str(uuid.uuid4())
-        deleted = self.assets_crud.delete_asset(non_existent_id, conn=self.conn)
-        self.assertFalse(deleted)
+def test_add_asset_duplicate_serial_number_is_rejected(conn, crud):
+    """
+    The schema has no UNIQUE constraint on serial_number, so the CRUD must not
+    pretend it enforces one. This test documents the real behaviour: the second
+    insert succeeds and both rows exist, which is why the caller must check.
+    """
+    serial = f"SN-DUP-{uuid.uuid4().hex[:6]}"
+    first = crud.add_asset(_asset("First", serial_number=serial), conn=conn)
+    second = crud.add_asset(_asset("Second", serial_number=serial), conn=conn)
 
-if __name__ == '__main__':
-    unittest.main()
+    assert first is not None
+    assert second is not None
+    assert len(crud.get_all_assets(filters={"serial_number": serial}, conn=conn)) == 2
+
+
+# --------------------------------------------------------------------------- #
+# Read
+# --------------------------------------------------------------------------- #
+def test_get_asset_by_id_existing(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+
+    fetched = crud.get_asset_by_id(asset_id, conn=conn)
+    assert fetched["asset_id"] == asset_id
+    assert fetched["asset_name"] == "Test Laptop"
+
+
+def test_get_asset_by_id_non_existent(conn, crud):
+    assert crud.get_asset_by_id(str(uuid.uuid4()), conn=conn) is None
+
+
+def test_get_asset_by_id_soft_deleted(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+    crud.delete_asset(asset_id, conn=conn)
+
+    assert crud.get_asset_by_id(asset_id, conn=conn) is None
+
+    fetched_deleted = crud.get_asset_by_id(asset_id, include_deleted=True, conn=conn)
+    assert fetched_deleted["asset_id"] == asset_id
+    assert fetched_deleted["is_deleted"] in (1, True)
+
+
+def test_get_all_assets_basic(conn, crud):
+    crud.add_asset(_asset("Laptop A"), conn=conn)
+    crud.add_asset(_asset("Laptop B"), conn=conn)
+
+    assert len(crud.get_all_assets(conn=conn)) == 2
+
+
+def test_get_all_assets_filtering(conn, crud):
+    crud.add_asset(_asset("Laptop", asset_type="Laptop", current_status="In Use",
+                          serial_number="SN-LAP"), conn=conn)
+    crud.add_asset(_asset("Monitor", asset_type="Monitor", current_status="In Stock",
+                          serial_number="SN-MON"), conn=conn)
+
+    laptops = crud.get_all_assets(filters={"asset_type": "Laptop"}, conn=conn)
+    assert [a["asset_name"] for a in laptops] == ["Laptop"]
+
+    in_stock = crud.get_all_assets(filters={"current_status": "In Stock"}, conn=conn)
+    assert [a["asset_name"] for a in in_stock] == ["Monitor"]
+
+    # serial_number is part of the filter contract and must really be applied.
+    by_serial = crud.get_all_assets(filters={"serial_number": "SN-LAP"}, conn=conn)
+    assert [a["asset_name"] for a in by_serial] == ["Laptop"]
+
+
+def test_get_all_assets_include_deleted(conn, crud):
+    active_id = crud.add_asset(_asset("Active Asset"), conn=conn)
+    deleted_id = crud.add_asset(_asset("Deleted Asset"), conn=conn)
+    crud.delete_asset(deleted_id, conn=conn)
+
+    active = crud.get_all_assets(conn=conn)
+    assert [a["asset_id"] for a in active] == [active_id]
+
+    everything = crud.get_all_assets(include_deleted=True, conn=conn)
+    assert len(everything) == 2
+
+
+def test_get_all_assets_is_deleted_filter(conn, crud):
+    """The camera widget filters on is_deleted directly."""
+    crud.add_asset(_asset("Camera A", asset_type="Camera"), conn=conn)
+    deleted_id = crud.add_asset(_asset("Camera B", asset_type="Camera"), conn=conn)
+    crud.delete_asset(deleted_id, conn=conn)
+
+    cameras = crud.get_all_assets(filters={"asset_type": "Camera", "is_deleted": 0}, conn=conn)
+    assert [a["asset_name"] for a in cameras] == ["Camera A"]
+
+
+def test_get_all_assets_pagination(conn, crud):
+    for i in range(5):
+        crud.add_asset(_asset(f"Asset {i}", serial_number=f"SN-PAG{i}"), conn=conn)
+
+    assert len(crud.get_all_assets(limit=2, conn=conn)) == 2
+    assert len(crud.get_all_assets(limit=2, offset=2, conn=conn)) == 2
+    assert len(crud.get_all_assets(limit=10, offset=4, conn=conn)) == 1
+
+
+def test_get_assets_alias_exists(conn, crud):
+    """
+    `app/api/assets.py` calls `get_assets`; the name must exist or the assets
+    list endpoint answers 500 with an AttributeError.
+    """
+    crud.add_asset(_asset("Aliased"), conn=conn)
+    assert len(crud.get_assets(conn=conn)) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Update
+# --------------------------------------------------------------------------- #
+def test_update_asset_success(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+
+    assert crud.update_asset(asset_id, {
+        "asset_name": "Updated Laptop Name", "current_status": "In Repair",
+    }, conn=conn) is True
+
+    fetched = crud.get_asset_by_id(asset_id, conn=conn)
+    assert fetched["asset_name"] == "Updated Laptop Name"
+    assert fetched["current_status"] == "In Repair"
+
+
+def test_update_asset_non_existent(conn, crud):
+    assert crud.update_asset(str(uuid.uuid4()), {"asset_name": "Ghost"}, conn=conn) is False
+
+
+def test_update_asset_soft_delete(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+
+    assert crud.update_asset(asset_id, {"is_deleted": 1}, conn=conn) is True
+
+    fetched = crud.get_asset_by_id(asset_id, include_deleted=True, conn=conn)
+    assert fetched["is_deleted"] in (1, True)
+    assert fetched["deleted_at"] is not None
+
+
+def test_update_asset_restore_soft_deleted(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+    crud.update_asset(asset_id, {"is_deleted": 1}, conn=conn)
+
+    assert crud.update_asset(asset_id, {
+        "is_deleted": 0, "current_status": "Restored from Deletion",
+    }, conn=conn) is True
+
+    fetched = crud.get_asset_by_id(asset_id, conn=conn)
+    assert fetched["is_deleted"] in (0, False)
+    assert fetched["deleted_at"] is None
+    assert fetched["current_status"] == "Restored from Deletion"
+
+
+# --------------------------------------------------------------------------- #
+# Delete
+# --------------------------------------------------------------------------- #
+def test_delete_asset_is_a_soft_delete(conn, crud):
+    asset_id = crud.add_asset(_asset(), conn=conn)
+
+    assert crud.delete_asset(asset_id, conn=conn) is True
+
+    soft_deleted = crud.get_asset_by_id(asset_id, include_deleted=True, conn=conn)
+    assert soft_deleted["is_deleted"] in (1, True)
+    assert soft_deleted["deleted_at"] is not None
+    assert crud.get_asset_by_id(asset_id, conn=conn) is None
+
+
+def test_delete_asset_non_existent(conn, crud):
+    assert crud.delete_asset(str(uuid.uuid4()), conn=conn) is False

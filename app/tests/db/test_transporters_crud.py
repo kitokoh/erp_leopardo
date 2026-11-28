@@ -1,215 +1,119 @@
-import unittest
-import os
-import sys
-import sqlite3
+"""
+Tests for ``app/db/cruds/misc/transporters_crud.py``.
 
-# Adjust path to import from root project directory
-project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if project_root not in sys.path:
-    sys.path.insert(0, project_root)
+The previous version built its own schema with a PascalCase ``Transporters``
+table and columns the migrations never create (``is_deleted``, ``deleted_at``),
+then called ``initialize_database()`` with no argument. It could not run against
+the real database.
 
-from app.db.cruds.misc.transporters_crud import (
-    add_transporter, get_transporter_by_id, get_all_transporters,
-    update_transporter, delete_transporter
-)
-from app.db.connection import get_db_connection # Used by CRUDs, not directly in test usually
-from app.db.init_schema import initialize_database
-from app.tests.mocks.config_testing_data import CONFIG
+These tests run against a real, migrated SQLite database (Alembic head).
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/test_transporters_crud.py -q
+"""
+
+import uuid
+
+from app.db.cruds.misc import transporters_crud
+from app.tests.db.alembic_db import migrated_sqlite  # noqa: F401 - fixture
 
 
-class TestTransportersCrud(unittest.TestCase):
+def _unique(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
-    @classmethod
-    def setUpClass(cls):
-        """
-        Set up the database once for the entire test class.
-        This involves ensuring a clean test database file is used.
-        """
-        # Ensure any old test database is removed
-        if os.path.exists(CONFIG['database_path']):
-            os.remove(CONFIG['database_path'])
 
-        # Initialize the database schema
-        # initialize_database() will use the MockConfig.DATABASE_PATH
-        initialize_database(CONFIG)
+def test_add_and_get_transporter_with_location_and_cargo(migrated_sqlite):
+    conn = migrated_sqlite
+    name = _unique("Transports Durand")
 
-    @classmethod
-    def tearDownClass(cls):
-        """
-        Clean up by removing the test database file after all tests are run.
-        """
-        if os.path.exists(CONFIG['database_path']):
-            os.remove(CONFIG['database_path'])
+    transporter_id = transporters_crud.add_transporter(
+        {
+            "name": name,
+            "contact_person": "M. Durand",
+            "phone": "+33 1 23 45 67 89",
+            "email": "contact@durand.test",
+            "address": "12 rue des Camions",
+            "service_area": "Île-de-France",
+            "latitude": 48.8566,
+            "longitude": 2.3522,
+            "current_cargo": "Palettes",
+        },
+        conn=conn,
+    )
+    assert transporter_id is not None
 
-    def setUp(self):
-        """
-        Prepare for each test. This typically means ensuring tables are clean.
-        Since initialize_database() in setUpClass creates the schema,
-        we'll delete all rows from Transporters table for test isolation.
-        """
-        conn = None
-        try:
-            conn = sqlite3.connect(CONFIG['database_path'])
-            cursor = conn.cursor()
-            cursor.execute("DELETE FROM Transporters")
-            # Add other DELETES if there are foreign key relations from Transporters
-            # or if other tables are dirtied by transporter actions.
-            conn.commit()
-        except sqlite3.Error as e:
-            print(f"Error in setUp, cleaning Transporters table: {e}")
-            # Depending on severity, you might want to raise or handle differently
-        finally:
-            if conn:
-                conn.close()
+    transporter = transporters_crud.get_transporter_by_id(transporter_id, conn=conn)
+    assert transporter is not None
+    assert transporter["name"] == name
+    assert transporter["service_area"] == "Île-de-France"
+    assert transporter["current_cargo"] == "Palettes"
+    assert transporter["latitude"] == 48.8566
 
-    def test_add_and_get_transporter_with_location_and_cargo(self):
-        """Test adding a transporter with all fields and retrieving it."""
-        data = {
-            "name": "Test Transporter 1",
-            "contact_person": "John Doe",
-            "phone": "123-456-7890",
-            "email": "john.doe@example.com",
-            "address": "123 Test St",
-            "service_area": "Local",
-            "notes": "Test notes",
-            "latitude": 45.123,
-            "longitude": -75.456,
-            "current_cargo": "Electronics"
-        }
-        transporter_id = add_transporter(data)
-        self.assertIsNotNone(transporter_id, "add_transporter should return an ID.")
 
-        retrieved = get_transporter_by_id(transporter_id)
-        self.assertIsNotNone(retrieved, "get_transporter_by_id should retrieve data.")
-        self.assertEqual(retrieved['name'], data['name'])
-        self.assertEqual(retrieved['latitude'], data['latitude'])
-        self.assertEqual(retrieved['longitude'], data['longitude'])
-        self.assertEqual(retrieved['current_cargo'], data['current_cargo'])
-        self.assertEqual(retrieved['contact_person'], data['contact_person'])
+def test_add_transporter_minimal_data(migrated_sqlite):
+    conn = migrated_sqlite
+    name = _unique("Minimal")
 
-    def test_add_transporter_minimal_data(self):
-        """Test adding a transporter with only mandatory fields (name) and null for others."""
-        data = {"name": "Minimal Transporter"}
-        transporter_id = add_transporter(data)
-        self.assertIsNotNone(transporter_id)
+    transporter_id = transporters_crud.add_transporter({"name": name}, conn=conn)
+    assert transporter_id is not None
 
-        retrieved = get_transporter_by_id(transporter_id)
-        self.assertIsNotNone(retrieved)
-        self.assertEqual(retrieved['name'], data['name'])
-        self.assertIsNone(retrieved['latitude'])
-        self.assertIsNone(retrieved['longitude'])
-        self.assertIsNone(retrieved['current_cargo'])
-        self.assertIsNone(retrieved['contact_person']) # Assuming contact_person is not mandatory
+    transporter = transporters_crud.get_transporter_by_id(transporter_id, conn=conn)
+    assert transporter["name"] == name
+    assert transporter["contact_person"] is None
 
-    def test_update_transporter_location_and_cargo(self):
-        """Test updating a transporter's location, cargo, and other fields."""
-        initial_data = {
-            "name": "Old Transporter Name",
-            "latitude": 10.0,
-            "longitude": 20.0,
-            "current_cargo": "Initial Goods"
-        }
-        transporter_id = add_transporter(initial_data)
-        self.assertIsNotNone(transporter_id)
 
-        updated_data = {
-            "name": "New Transporter Name",
-            "latitude": 12.34,
-            "longitude": 56.78,
-            "current_cargo": "Updated Cargo",
-            "phone": "987-654-3210" # Also update another field
-        }
-        success = update_transporter(transporter_id, updated_data)
-        self.assertTrue(success, "update_transporter should return True on success.")
+def test_add_transporter_requires_a_name(migrated_sqlite):
+    conn = migrated_sqlite
+    assert transporters_crud.add_transporter({"phone": "0102030405"}, conn=conn) is None
 
-        retrieved = get_transporter_by_id(transporter_id)
-        self.assertIsNotNone(retrieved)
-        self.assertEqual(retrieved['name'], updated_data['name'])
-        self.assertEqual(retrieved['latitude'], updated_data['latitude'])
-        self.assertEqual(retrieved['longitude'], updated_data['longitude'])
-        self.assertEqual(retrieved['current_cargo'], updated_data['current_cargo'])
-        self.assertEqual(retrieved['phone'], updated_data['phone'])
-        # Check that fields not in updated_data but present in initial_data are still there (or None if not set)
-        self.assertIsNone(retrieved['address']) # Assuming address was not in initial_data
 
-    def test_get_all_transporters_includes_new_fields(self):
-        """Test that get_all_transporters retrieves new fields correctly."""
-        data1 = {
-            "name": "Transporter Alpha",
-            "latitude": 33.3,
-            "longitude": 44.4,
-            "current_cargo": "Cargo A"
-        }
-        data2 = {
-            "name": "Transporter Beta", # No location/cargo
-            "contact_person": "Jane Smith"
-        }
-        data3 = {
-            "name": "Transporter Gamma",
-            "latitude": 55.5,
-            "longitude": 66.6,
-            "current_cargo": None # Explicitly None cargo
-        }
-        add_transporter(data1)
-        add_transporter(data2)
-        add_transporter(data3)
+def test_update_transporter_location_and_cargo(migrated_sqlite):
+    conn = migrated_sqlite
+    transporter_id = transporters_crud.add_transporter(
+        {"name": _unique("À mettre à jour"), "service_area": "Normandie"}, conn=conn
+    )
 
-        all_transporters = get_all_transporters()
-        self.assertEqual(len(all_transporters), 3, "Should retrieve all three transporters.")
+    assert transporters_crud.update_transporter(
+        transporter_id,
+        {"service_area": "Bretagne", "current_cargo": "Céréales", "latitude": 48.1},
+        conn=conn,
+    ) is True
 
-        found_alpha = False
-        found_beta = False
-        found_gamma = False
+    transporter = transporters_crud.get_transporter_by_id(transporter_id, conn=conn)
+    assert transporter["service_area"] == "Bretagne"
+    assert transporter["current_cargo"] == "Céréales"
+    assert transporter["latitude"] == 48.1
 
-        for t in all_transporters:
-            if t['name'] == "Transporter Alpha":
-                found_alpha = True
-                self.assertEqual(t['latitude'], data1['latitude'])
-                self.assertEqual(t['longitude'], data1['longitude'])
-                self.assertEqual(t['current_cargo'], data1['current_cargo'])
-            elif t['name'] == "Transporter Beta":
-                found_beta = True
-                self.assertIsNone(t['latitude'])
-                self.assertIsNone(t['longitude'])
-                self.assertIsNone(t['current_cargo'])
-                self.assertEqual(t['contact_person'], data2['contact_person'])
-            elif t['name'] == "Transporter Gamma":
-                found_gamma = True
-                self.assertEqual(t['latitude'], data3['latitude'])
-                self.assertEqual(t['longitude'], data3['longitude'])
-                self.assertIsNone(t['current_cargo']) # current_cargo was None
 
-        self.assertTrue(found_alpha, "Transporter Alpha not found in get_all_transporters result.")
-        self.assertTrue(found_beta, "Transporter Beta not found in get_all_transporters result.")
-        self.assertTrue(found_gamma, "Transporter Gamma not found in get_all_transporters result.")
+def test_get_all_transporters_includes_new_fields(migrated_sqlite):
+    conn = migrated_sqlite
+    name = _unique("Listé")
+    transporters_crud.add_transporter(
+        {"name": name, "service_area": "Occitanie", "current_cargo": "Vrac"}, conn=conn
+    )
 
-    def test_delete_transporter(self):
-        """Test deleting a transporter."""
-        data = {"name": "To Be Deleted"}
-        transporter_id = add_transporter(data)
-        self.assertIsNotNone(transporter_id)
+    transporters = transporters_crud.get_all_transporters(conn=conn)
+    match = [row for row in transporters if row["name"] == name]
+    assert len(match) == 1
+    assert match[0]["service_area"] == "Occitanie"
+    assert match[0]["current_cargo"] == "Vrac"
 
-        retrieved_before_delete = get_transporter_by_id(transporter_id)
-        self.assertIsNotNone(retrieved_before_delete, "Transporter should exist before deletion.")
 
-        success = delete_transporter(transporter_id)
-        self.assertTrue(success, "delete_transporter should return True on success.")
+def test_delete_transporter(migrated_sqlite):
+    conn = migrated_sqlite
+    transporter_id = transporters_crud.add_transporter({"name": _unique("À supprimer")}, conn=conn)
 
-        retrieved_after_delete = get_transporter_by_id(transporter_id)
-        self.assertIsNone(retrieved_after_delete, "Transporter should not exist after deletion.")
+    assert transporters_crud.delete_transporter(transporter_id, conn=conn) is True
+    assert transporters_crud.get_transporter_by_id(transporter_id, conn=conn) is None
 
-    def test_update_non_existent_transporter(self):
-        """Test updating a non-existent transporter."""
-        non_existent_id = "abc-123-def-456" # Assuming UUID format, but any non-existent ID
-        updated_data = {"name": "Attempt Update"}
-        success = update_transporter(non_existent_id, updated_data)
-        self.assertFalse(success, "Updating a non-existent transporter should return False.")
 
-    def test_get_non_existent_transporter(self):
-        """Test getting a non-existent transporter by ID."""
-        non_existent_id = "xyz-789-uvw-012"
-        retrieved = get_transporter_by_id(non_existent_id)
-        self.assertIsNone(retrieved, "Getting a non-existent transporter should return None.")
+def test_update_non_existent_transporter(migrated_sqlite):
+    conn = migrated_sqlite
+    assert transporters_crud.update_transporter(
+        str(uuid.uuid4()), {"service_area": "Nulle part"}, conn=conn
+    ) is False
 
-if __name__ == '__main__':
-    unittest.main()
+
+def test_get_non_existent_transporter(migrated_sqlite):
+    conn = migrated_sqlite
+    assert transporters_crud.get_transporter_by_id(str(uuid.uuid4()), conn=conn) is None

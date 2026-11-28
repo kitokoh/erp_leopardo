@@ -5,7 +5,7 @@ import pathlib
 from typing import List, Optional
 
 from fastapi import (
-    APIRouter, Depends, HTTPException, status,
+    APIRouter, Depends, HTTPException, status, Response,
     UploadFile, File, Form, Path as FastAPIPath # Renamed Path to FastAPIPath to avoid conflict
 )
 from starlette.responses import FileResponse
@@ -13,6 +13,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.db.session_manager import get_db
+from app.security.access import require_module_read, require_module_write
+from app.security.policies import canonical_role
 from .auth import get_current_active_user
 from .models import (
     UserInDB,
@@ -35,7 +37,27 @@ router = APIRouter(
     tags=["Employee Documents"],
 )
 
-# --- Helper for Permissions (Basic Example) ---
+# --- Per-record permission helper ---
+#
+# The module-level gate (``require_module_read`` / ``require_module_write`` on
+# every route below) answers "may this role touch employee documents at all?".
+# This helper answers the second, per-record question: "may this caller touch
+# THIS employee's documents?".
+#
+# The role comparison used to be ``user.role in ["admin", "hr_manager"]``.
+# Neither name exists in the role referential (``roles.role_name`` holds
+# ``Administrator`` / ``super_admin`` / ``Operator`` / ``standard_user`` /
+# ``read_only_user``), so the check was false for every real account — the
+# administrator included — and HR could not read a single employee document.
+# ``canonical_role`` translates the legacy names and keeps the canonical ones
+# authoritative.
+HR_ROLES = frozenset({"Administrator", "super_admin"})
+
+
+def _is_hr(user: UserInDB) -> bool:
+    return canonical_role(user.role) in HR_ROLES
+
+
 def check_doc_permission(
     user: UserInDB,
     employee_id_of_document: Optional[str] = None,
@@ -46,22 +68,22 @@ def check_doc_permission(
     - Admin/HR can always access if is_admin_or_hr_role_sufficient is True.
     - User can access their own documents if employee_id_of_document matches user.user_id.
     """
-    if user.role in ["admin", "hr_manager"] and is_admin_or_hr_role_sufficient:
+    if is_admin_or_hr_role_sufficient and _is_hr(user):
         return True
     if employee_id_of_document and user.user_id == employee_id_of_document:
         return True
-    # Add manager check if applicable: if user is manager of employee_id_of_document
 
     action = "perform this action"
     if employee_id_of_document and user.user_id != employee_id_of_document:
         action = f"access documents for employee {employee_id_of_document}"
 
-    if not (user.role in ["admin", "hr_manager"]): # If not admin/hr and other conditions failed
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Not enough permissions to {action}.")
-    elif not is_admin_or_hr_role_sufficient and not employee_id_of_document : # Admin/HR only but no employee context
-         pass # Allow if admin_or_hr is sufficient for the operation (e.g. listing all categories)
-    elif not (user.role in ["admin", "hr_manager"]): # Fallback if logic is missed
-         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Not enough permissions to {action}.")
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": "employee_documents_record_forbidden",
+            "detail": f"Not enough permissions to {action}.",
+        },
+    )
 
 
 def _construct_download_url(document_id: str) -> str:
@@ -71,7 +93,8 @@ def _construct_download_url(document_id: str) -> str:
 
 # --- API Endpoints for Document Categories (`/categories`) --- (Admin/HR)
 
-@router.post("/categories/", response_model=DocumentCategoryResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/categories/", response_model=DocumentCategoryResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("employee_documents"))])
 def create_document_category_endpoint(
     category_data: DocumentCategoryCreate,
     db: Session = Depends(get_db),
@@ -84,7 +107,8 @@ def create_document_category_endpoint(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Document category with this name already exists.")
 
-@router.get("/categories/", response_model=List[DocumentCategoryResponse])
+@router.get("/categories/", response_model=List[DocumentCategoryResponse],
+            dependencies=[Depends(require_module_read("employee_documents"))])
 def list_document_categories_endpoint(
     skip: int = 0, limit: int = 100,
     db: Session = Depends(get_db),
@@ -93,7 +117,8 @@ def list_document_categories_endpoint(
     # check_doc_permission(current_user, is_admin_or_hr_role_sufficient=True) # Or allow broader access
     return employee_documents_crud.get_document_categories(db=db, skip=skip, limit=limit)
 
-@router.get("/categories/{category_id}", response_model=DocumentCategoryResponse)
+@router.get("/categories/{category_id}", response_model=DocumentCategoryResponse,
+            dependencies=[Depends(require_module_read("employee_documents"))])
 def get_document_category_endpoint(
     category_id: int,
     db: Session = Depends(get_db),
@@ -105,7 +130,8 @@ def get_document_category_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document category not found")
     return db_category
 
-@router.put("/categories/{category_id}", response_model=DocumentCategoryResponse)
+@router.put("/categories/{category_id}", response_model=DocumentCategoryResponse,
+            dependencies=[Depends(require_module_write("employee_documents"))])
 def update_document_category_endpoint(
     category_id: int,
     category_data: DocumentCategoryBase,
@@ -125,7 +151,8 @@ def update_document_category_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document category not found for update")
     return updated_category
 
-@router.delete("/categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/categories/{category_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("employee_documents"))])
 def delete_document_category_endpoint(
     category_id: int,
     db: Session = Depends(get_db),
@@ -140,7 +167,8 @@ def delete_document_category_endpoint(
 
 # --- API Endpoints for Employee Documents (`/documents`) ---
 
-@router.post("/documents/upload/", response_model=EmployeeDocumentResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/documents/upload/", response_model=EmployeeDocumentResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("employee_documents"))])
 def upload_employee_document_endpoint(
     employee_id: str = Form(...), # Changed from File(...) to Form(...) for non-file fields
     document_category_id: Optional[int] = Form(None),
@@ -199,19 +227,40 @@ def upload_employee_document_endpoint(
     return response_data
 
 
-@router.get("/documents/employee/{employee_id}", response_model=List[EmployeeDocumentResponse])
+@router.get("/documents/employee/{employee_id}", response_model=List[EmployeeDocumentResponse],
+            dependencies=[Depends(require_module_read("employee_documents"))])
 def list_employee_documents_endpoint(
     employee_id: str,
+    response: Response,
     category_id: Optional[int] = None,
+    file_type: Optional[str] = None,
+    search: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
     db: Session = Depends(get_db),
     current_user: UserInDB = Depends(get_current_active_user)
 ):
+    """
+    Lists an employee's documents.
+
+    Filters and pagination are applied in SQL (``WHERE`` / ``OFFSET`` /
+    ``LIMIT``) and the total is a ``COUNT(*)`` on the same predicate, so the
+    response carries ``total`` / ``count`` / ``has_more`` and a large file set
+    costs one page of rows. The response stays a plain list for the existing
+    desktop callers; the pagination envelope is exposed through the
+    ``X-Total-Count`` / ``X-Has-More`` headers.
+    """
     check_doc_permission(current_user, employee_id_of_document=employee_id, is_admin_or_hr_role_sufficient=True)
     if not employees_crud.get_employee(db, employee_id=employee_id): # Check if employee exists
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Employee with ID {employee_id} not found.")
 
     documents = employee_documents_crud.get_employee_documents_for_employee(
-        db=db, employee_id=employee_id, category_id=category_id
+        db=db, employee_id=employee_id, category_id=category_id,
+        file_type=file_type, search=search, skip=skip, limit=limit,
+    )
+    total = employee_documents_crud.count_employee_documents_for_employee(
+        db=db, employee_id=employee_id, category_id=category_id,
+        file_type=file_type, search=search,
     )
 
     response_list = []
@@ -219,10 +268,14 @@ def list_employee_documents_endpoint(
         doc_resp = EmployeeDocumentResponse.model_validate(doc)
         doc_resp.download_url = _construct_download_url(doc.id)
         response_list.append(doc_resp)
+
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Has-More"] = str(skip + len(response_list) < total).lower()
     return response_list
 
 
-@router.get("/documents/download/{document_id}", response_class=FileResponse)
+@router.get("/documents/download/{document_id}", response_class=FileResponse,
+            dependencies=[Depends(require_module_read("employee_documents"))])
 async def download_employee_document_endpoint( # Made async for FileResponse best practice
     document_id: str,
     db: Session = Depends(get_db),
@@ -244,7 +297,8 @@ async def download_employee_document_endpoint( # Made async for FileResponse bes
         media_type=db_doc.file_type or 'application/octet-stream'
     )
 
-@router.get("/documents/{document_id}/metadata", response_model=EmployeeDocumentResponse)
+@router.get("/documents/{document_id}/metadata", response_model=EmployeeDocumentResponse,
+            dependencies=[Depends(require_module_read("employee_documents"))])
 def get_employee_document_metadata_endpoint(
     document_id: str,
     db: Session = Depends(get_db),
@@ -261,7 +315,8 @@ def get_employee_document_metadata_endpoint(
     return response_data
 
 
-@router.put("/documents/{document_id}/metadata", response_model=EmployeeDocumentResponse)
+@router.put("/documents/{document_id}/metadata", response_model=EmployeeDocumentResponse,
+            dependencies=[Depends(require_module_write("employee_documents"))])
 def update_employee_document_metadata_endpoint(
     document_id: str,
     metadata_update: EmployeeDocumentUpdate,
@@ -287,7 +342,8 @@ def update_employee_document_metadata_endpoint(
     return response_data
 
 
-@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/documents/{document_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("employee_documents"))])
 def delete_employee_document_endpoint(
     document_id: str,
     db: Session = Depends(get_db),

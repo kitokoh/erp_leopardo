@@ -11,7 +11,7 @@ from app.db.session_manager import get_db
 from app.utils.html_to_pdf_util import render_html_template, convert_html_to_pdf, WeasyPrintError
 from .models import DocumentGenerationRequest, DocumentGenerationResponse, UserInDB
 from .auth import get_current_active_user
-from .dependencies import PermissionRequired
+from app.security.access import require_module_read, require_module_write
 
 from app.db.cruds.misc import templates_crud
 from app.db.cruds.clients import client_documents_crud
@@ -53,13 +53,19 @@ def _save_generated_pdf(client_id: str, project_id: Optional[str], file_name: st
     except Exception:
         return None
 
-@router.post("/generate", response_model=DocumentGenerationResponse)
+@router.post("/generate", response_model=DocumentGenerationResponse,
+             dependencies=[Depends(require_module_write("documents"))])
 async def generate_document_api(
     request: DocumentGenerationRequest = Body(...),
     db: Session = Depends(get_db),
-    current_user: UserInDB = Depends(PermissionRequired("edit_documents"))
+    current_user: UserInDB = Depends(get_current_active_user)
 ):
-    template_data = templates_crud.get_template_by_id(db, request.template_id)
+    # ``get_template_by_id`` is a cursor-based CRUD: its first argument is the
+    # template id, not the session. The call used to be
+    # ``get_template_by_id(db, request.template_id)``, which put the Session in
+    # the id slot and the id in the ``conn`` slot — every document generation
+    # died with "got multiple values for argument 'conn'".
+    template_data = templates_crud.get_template_by_id(request.template_id)
     if not template_data:
         raise HTTPException(status_code=404, detail=f"Template with ID {request.template_id} not found.")
 
@@ -137,11 +143,12 @@ async def generate_document_api(
     )
 
 
-@router.get("/{document_id}/download")
+@router.get("/{document_id}/download",
+            dependencies=[Depends(require_module_read("documents"))])
 async def download_document_api(
     document_id: str,
     db: Session = Depends(get_db),
-    current_user: UserInDB = Depends(PermissionRequired("view_documents"))
+    current_user: UserInDB = Depends(get_current_active_user)
 ):
     doc_meta = client_documents_crud.get_document_by_id(db, document_id)
     if not doc_meta:

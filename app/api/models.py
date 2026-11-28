@@ -6,7 +6,7 @@ from app.models.db.employees.employee import Employee
 from app.models.db.documents.document_category import DocumentCategory
 from app.models.db.documents.employee_document import EmployeeDocument
 from app.models.db.leave.leave_type import LeaveType
-from app.models.db.performance.goal import Goal
+from app.models.db.performance.goal import Goal, GoalStatusEnum
 from app.models.db.users.user import User
 from app.models.db.leave.leave_request import LeaveRequestStatusEnum
 from typing import Optional, List, Dict, Any
@@ -286,7 +286,10 @@ class GoalBase(BaseModel):
     title: str
     description: Optional[str] = None
     due_date: Optional[date] = None # from datetime import date
-    status: Optional[str] = Field("open", description="Status of the goal")
+    # Typed as the enum, not as a bare str: the column is a SQLAlchemy Enum,
+    # which stores the member NAME ('OPEN'), so handing it the raw string
+    # 'open' raised LookupError and made goal creation fail every time.
+    status: Optional[GoalStatusEnum] = Field(GoalStatusEnum.OPEN, description="Status of the goal")
 
 class GoalCreate(GoalBase):
     employee_id: str # Employee this goal is for (UUID as string)
@@ -296,7 +299,7 @@ class GoalUpdate(BaseModel):
     title: Optional[str] = None
     description: Optional[str] = None
     due_date: Optional[date] = None
-    status: Optional[str] = None # Allow updating status, should map to GoalStatusEnum values
+    status: Optional[GoalStatusEnum] = None # Must map to GoalStatusEnum values
 
 class GoalResponse(GoalBase):
     id: int
@@ -640,6 +643,17 @@ class ProductResponse(ProductBase):
     class Config:
         from_attributes = True
 
+class ProductPage(BaseModel):
+    """One page of products, with the total of matching rows."""
+
+    products: List[ProductResponse]
+    total: int
+    count: int
+    skip: int
+    limit: int
+    has_more: bool
+
+
 class LinkMediaToProductRequest(BaseModel):
     media_item_id: str = Field(..., description="The ID of the MediaItem to link.")
     display_order: Optional[int] = Field(0, description="Desired display order for this media.")
@@ -689,3 +703,14 @@ class Invoice(InvoiceBase):
 
     class Config:
         from_attributes = True
+
+
+class InvoicePage(BaseModel):
+    """One page of invoices, with the total of matching rows."""
+
+    invoices: List[Invoice]
+    total: int
+    count: int
+    skip: int
+    limit: int
+    has_more: bool

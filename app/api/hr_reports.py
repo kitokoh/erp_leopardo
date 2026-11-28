@@ -13,24 +13,24 @@ from .models import (
     LeaveRequestStatusEnum
 )
 from app.db.cruds.misc import hr_reports_crud
+from app.security.access import require_module_read
 
 router = APIRouter(
     prefix="/hr-reports",
     tags=["HR Reports"],
+    dependencies=[Depends(require_module_read("hr_reports"))],
 )
 
-# --- Helper for Permissions (Basic Example) ---
-def check_hr_reports_permission(user: UserInDB):
-    """
-    Checks if the user has permission to access HR reports.
-    Typically restricted to HR/Admin roles.
-    """
-    # Adapt to your actual User model and role names/system
-    if not user or user.role not in ["admin", "hr_manager"]:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to access HR reports."
-        )
+# --- Permissions ---
+#
+# The local ``check_hr_reports_permission`` helper compared the role against
+# ``"admin"`` and ``"hr_manager"``, which are not roles of this application
+# (the seeded roles are Administrator, super_admin, Operator, standard_user and
+# read_only_user). No real account could ever match, so every HR report was
+# refused with a 403 — including for the company administrator.
+#
+# The gate is now the declared ``hr_reports`` policy, applied once on the router
+# so a new report route cannot ship without it.
 
 # --- API Endpoints ---
 
@@ -42,8 +42,6 @@ def get_headcount_report_endpoint(
     """
     Provides a headcount report grouped by department.
     """
-    check_hr_reports_permission(current_user)
-
     headcount_data = hr_reports_crud.get_department_headcounts(db)
 
     return HeadcountReportResponse(
@@ -60,8 +58,6 @@ def get_upcoming_anniversaries_report_endpoint(
     """
     Provides a report of employees with upcoming work anniversaries.
     """
-    check_hr_reports_permission(current_user)
-
     anniversary_data = hr_reports_crud.get_upcoming_anniversaries(db, days_ahead=days_ahead)
 
     return AnniversaryReportResponse(
@@ -80,8 +76,6 @@ def get_leave_summary_report_endpoint(
     Provides a summary of leave requests, grouped by leave type.
     Can be filtered by leave request status.
     """
-    check_hr_reports_permission(current_user)
-
     leave_summary_data = hr_reports_crud.get_leave_summary_by_type(db, status_filter=status_filter)
 
     return LeaveSummaryReportResponse(

@@ -11,8 +11,39 @@ project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # --- SQLAlchemy Setup ---
 # Moved SQLAlchemy imports to the top as they are needed by get_db_connection's type hint and logic
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, Session # Added Session for type hinting
+
+
+def _enable_sqlite_foreign_keys(sqlalchemy_engine) -> None:
+    """
+    Turns SQLite foreign-key enforcement ON for every connection of the engine.
+
+    SQLite ignores ``FOREIGN KEY`` clauses unless ``PRAGMA foreign_keys = ON``
+    is issued on the connection, and the pragma is per-connection, not stored in
+    the file. Without this listener the whole schema's referential integrity was
+    decorative: an invoice could reference a non-existent client, an assignment
+    a non-existent agent, and nothing complained. The raw ``sqlite3`` CRUDs
+    already set the pragma themselves; this brings the SQLAlchemy engine — used
+    by the API and by most CRUDs — to the same standard.
+    """
+    @event.listens_for(sqlalchemy_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, connection_record):  # noqa: ARG001
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute("PRAGMA foreign_keys = ON;")
+        finally:
+            cursor.close()
+
+# --- Declarative base -------------------------------------------------------
+# ``Base`` lives in ``app.db.session_manager`` (the single source of truth for
+# the ORM metadata registry). It is re-exported here because several modules
+# (app/b2c/ges_restaurant/models.py, app/calculator/models.py) and four test
+# modules import it as ``from app.db.connection import Base``. Importing it
+# rather than declaring a second one is what keeps every model in ONE metadata
+# registry — a second ``declarative_base()`` here would silently produce tables
+# that ``Base.metadata.create_all()`` never creates.
+from app.db.session_manager import Base  # noqa: F401  (re-exported)
 
 engine = None
 SessionLocal = None # This will be populated by initialize_engine_and_session
@@ -143,6 +174,7 @@ def initialize_engine_and_session(app_config_param):
         logging.info(f"db.connection: SQLAlchemy engine connecting to URL: {engine_url}")
         try:
             engine = create_engine(engine_url, connect_args={"check_same_thread": False, "timeout": 30})
+            _enable_sqlite_foreign_keys(engine)
             SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
             logging.info("db.connection: SQLAlchemy engine and SessionLocal created successfully for SQLite.")
         except Exception as e:

@@ -18,7 +18,7 @@ class AssetAssignmentsCRUD(GenericCRUD):
     """
 
     def __init__(self, db_path=None):
-        super().__init__(table_name="AssetAssignments", primary_key="assignment_id", db_path=db_path)
+        super().__init__(table_name="asset_assignments", primary_key="assignment_id", db_path=db_path)
 
     def add_assignment(self, assignment_data: dict, conn: sqlite3.Connection = None) -> str | None:
         """
@@ -93,7 +93,14 @@ class AssetAssignmentsCRUD(GenericCRUD):
             dict | None: The assignment data as a dictionary, or None if not found or error.
         """
         try:
-            return self.read(assignment_id, conn=conn)
+            # ``GenericCRUD`` has no ``read`` method — it exposes
+            # ``get_by_id(table_name, id_column, item_id, conn)``. The previous
+            # call raised ``AttributeError``, swallowed into ``None``: reading an
+            # assignment by its id always reported "not found", so the asset
+            # page could never show an assignment it had just created.
+            return self.get_by_id(
+                self.table_name, self.primary_key, assignment_id, conn=conn
+            )
         except Exception as e:
             logger.error(f"Error fetching assignment by ID '{assignment_id}': {e}")
             return None
@@ -280,11 +287,18 @@ class AssetAssignmentsCRUD(GenericCRUD):
             bool: True if deletion was successful, False otherwise.
         """
         try:
-            if self.delete(assignment_id, conn=conn): # Assumes GenericCRUD.delete is a hard delete
+            # ``GenericCRUD`` has no ``delete`` method — it exposes
+            # ``delete_by_id(table_name, id_column, item_id, conn)``. The previous
+            # call raised ``AttributeError``, swallowed into ``False``: an
+            # assignment could never be deleted, so the "return asset" action
+            # silently did nothing.
+            if self.delete_by_id(
+                self.table_name, self.primary_key, assignment_id, conn=conn
+            ):
                 logger.info(f"Assignment '{assignment_id}' deleted successfully (hard delete).")
                 return True
             else:
-                logger.error(f"Hard delete failed for assignment '{assignment_id}' via GenericCRUD.delete.")
+                logger.error(f"Hard delete failed for assignment '{assignment_id}' via GenericCRUD.delete_by_id.")
                 return False
         except Exception as e:
             logger.error(f"An unexpected error occurred during hard delete of assignment '{assignment_id}': {e}")

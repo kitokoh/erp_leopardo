@@ -8,24 +8,47 @@ logger = logging.getLogger(__name__)
 
 @_manage_conn
 def add_product(product_data: dict, conn: sqlite3.Connection = None) -> int | None:
-    """Adds a new product to the database."""
+    """
+    Adds a new product to the database.
+
+    Only the columns that really exist in the `products` table are written.
+    The previous version also inserted a `product_code` column, which no
+    migration ever created, so every call failed with
+    `sqlite3.OperationalError: no such column: product_code` and returned None:
+    adding a product was impossible. Unknown keys are now reported instead of
+    being silently dropped.
+    """
     cursor = conn.cursor()
     now = datetime.utcnow().isoformat()
-    sql = """
-        INSERT INTO products (product_name, product_code, description, base_unit_price, is_active, created_at, updated_at, language_code, weight, dimensions)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
+    columns = (
+        'product_name', 'description', 'category', 'base_unit_price',
+        'is_active', 'created_at', 'updated_at', 'language_code', 'weight',
+        'dimensions', 'unit_of_measure',
+    )
+    unknown = set(product_data) - set(columns)
+    if unknown:
+        logger.warning(
+            "add_product: ignoring keys that are not columns of `products`: %s",
+            sorted(unknown),
+        )
+
+    sql = f"""
+        INSERT INTO products ({', '.join(columns)})
+        VALUES ({', '.join('?' for _ in columns)})
     """
     params = (
         product_data.get('product_name'),
-        product_data.get('product_code'),
         product_data.get('description'),
+        product_data.get('category'),
         product_data.get('base_unit_price'),
         product_data.get('is_active', True),
         now,
         now,
-        product_data.get('language_code'),
+        product_data.get('language_code') or 'fr',
         product_data.get('weight'),
-        product_data.get('dimensions')
+        product_data.get('dimensions'),
+        product_data.get('unit_of_measure'),
     )
     try:
         cursor.execute(sql, params)
@@ -58,10 +81,15 @@ def get_product_by_name(product_name: str, conn: sqlite3.Connection = None, incl
     row = cursor.fetchone()
     return dict(row) if row else None
 
-@_manage_conn
-def get_all_products(conn: sqlite3.Connection = None, skip: int = 0, limit: int = 100, include_deleted: bool = False, filters: dict = None) -> List[Dict[str, Any]]:
-    """Retrieves all products with pagination and optional filters."""
-    query = "SELECT * FROM products"
+def _build_product_where(include_deleted: bool = False, filters: dict = None) -> tuple[str, list]:
+    """
+    Builds the ``WHERE`` clause shared by the listing and the count.
+
+    ``category`` and ``language_code`` are part of the public filter contract of
+    ``GET /api/products`` but were silently ignored: the API accepted them and
+    returned every product. They are applied here, and the same builder feeds
+    the count so ``total`` can never disagree with the page.
+    """
     conditions = []
     params = []
 
@@ -72,16 +100,44 @@ def get_all_products(conn: sqlite3.Connection = None, skip: int = 0, limit: int 
         if 'is_active' in filters:
             conditions.append("is_active = ?")
             params.append(1 if filters['is_active'] else 0)
+        if filters.get('category'):
+            conditions.append("category = ?")
+            params.append(filters['category'])
+        if filters.get('language_code'):
+            conditions.append("language_code = ?")
+            params.append(filters['language_code'])
+        if filters.get('search'):
+            conditions.append("product_name LIKE ?")
+            params.append(f"%{filters['search']}%")
 
-    if conditions:
-        query += " WHERE " + " AND ".join(conditions)
+    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    return where, params
 
-    query += " ORDER BY product_name LIMIT ? OFFSET ?"
+
+@_manage_conn
+def get_all_products(conn: sqlite3.Connection = None, skip: int = 0, limit: int = 100, include_deleted: bool = False, filters: dict = None) -> List[Dict[str, Any]]:
+    """Retrieves all products with pagination and optional filters."""
+    query = "SELECT * FROM products"
+    where, params = _build_product_where(include_deleted=include_deleted, filters=filters)
+    query += where + " ORDER BY product_name LIMIT ? OFFSET ?"
     params.extend([limit, skip])
 
     cursor = conn.cursor()
     cursor.execute(query, tuple(params))
     return [dict(row) for row in cursor.fetchall()]
+
+
+@_manage_conn
+def count_products(conn: sqlite3.Connection = None, include_deleted: bool = False, filters: dict = None) -> int:
+    """Number of products matching ``filters``, before pagination."""
+    query = "SELECT COUNT(*) FROM products"
+    where, params = _build_product_where(include_deleted=include_deleted, filters=filters)
+    query += where
+
+    cursor = conn.cursor()
+    cursor.execute(query, tuple(params))
+    row = cursor.fetchone()
+    return int(row[0]) if row else 0
 
 @_manage_conn
 def get_products_by_name_pattern(name_pattern: str, conn: sqlite3.Connection = None, include_deleted: bool = False) -> List[Dict[str, Any]]:
@@ -102,7 +158,7 @@ def update_product(product_id: int, update_data: Dict[str, Any], conn: sqlite3.C
 
     update_data['updated_at'] = datetime.utcnow().isoformat()
 
-    valid_columns = ['product_name', 'product_code', 'description', 'base_unit_price', 'is_active', 'updated_at', 'language_code', 'weight', 'dimensions']
+    valid_columns = ['product_name', 'description', 'category', 'base_unit_price', 'is_active', 'updated_at', 'language_code', 'weight', 'dimensions', 'unit_of_measure', 'is_deleted', 'deleted_at']
     to_set = {k: v for k, v in update_data.items() if k in valid_columns}
     if not to_set: return False
 
@@ -148,8 +204,23 @@ def get_equivalent_products(product_id: int, conn: sqlite3.Connection = None):
     return []
 
 def get_total_products_count(conn: sqlite3.Connection = None, include_deleted: bool = False) -> int:
-    logger.warning("get_total_products_count is not implemented")
-    return 0
+    """
+    Counts the products.
+
+    Was a stub returning 0, which made every "total products" figure in the UI
+    read as zero. The count is now really executed.
+    """
+    query = "SELECT COUNT(*) AS n FROM products"
+    if not include_deleted:
+        query += " WHERE is_deleted = 0"
+    try:
+        cursor = conn.cursor()
+        cursor.execute(query)
+        row = cursor.fetchone()
+        return int(row['n']) if row else 0
+    except sqlite3.Error as e:
+        logger.error(f"Error counting products: {e}")
+        return 0
 
 # This is a class instance that is not used anymore, but kept for compatibility with other files that might import it.
 class ProductsCRUD:

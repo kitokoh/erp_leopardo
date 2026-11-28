@@ -1,7 +1,8 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import select, update, delete, and_
+from sqlalchemy import select, update, delete, and_, func
 from typing import List, Optional, Type, TypeVar, Generic, Any, Dict
 from decimal import Decimal
+import json
 import uuid
 
 from . import models
@@ -174,15 +175,56 @@ journal_item = CRUDJournalItem(models.JournalItem)
 
 # --- FinancialStatement CRUD ---
 class CRUDFinancialStatement(CRUDBase[models.FinancialStatement, models.FinancialStatementCreate, models.FinancialStatementUpdate]):
+    def create(self, db: Session, *, obj_in: models.FinancialStatementCreate) -> models.FinancialStatement:
+        """
+        Creates a financial statement.
+
+        ``data_json`` is a ``Text`` column but the Pydantic schema types it as a
+        ``Dict``. The generic ``CRUDBase.create`` handed the dict straight to
+        SQLite, which refuses to bind it ("type 'dict' is not supported"), so
+        **every** financial statement creation failed. The payload is serialised
+        here, and ``get``/``get_multi`` deserialise it back, so the API keeps
+        returning a real object.
+        """
+        obj_in_data = obj_in.model_dump()
+        if isinstance(obj_in_data.get("data_json"), (dict, list)):
+            obj_in_data["data_json"] = json.dumps(obj_in_data["data_json"])
+        db_obj = self.model(**obj_in_data)
+        db.add(db_obj)
+        db.flush()
+        db.refresh(db_obj)
+        return self._decode(db_obj)
+
+    @staticmethod
+    def _decode(statement: Optional[models.FinancialStatement]) -> Optional[models.FinancialStatement]:
+        """Turns the stored JSON text back into a Python object, in place."""
+        if statement is None:
+            return None
+        raw = getattr(statement, "data_json", None)
+        if isinstance(raw, str):
+            try:
+                statement.data_json = json.loads(raw)
+            except (TypeError, ValueError):
+                # A malformed payload must not make the whole listing fail: the
+                # raw text is returned as-is so the caller can see what is stored.
+                pass
+        return statement
+
+    def get(self, db: Session, id: Any) -> Optional[models.FinancialStatement]:
+        return self._decode(super().get(db, id))
+
+    def get_multi(self, db: Session, *, skip: int = 0, limit: int = 100) -> List[models.FinancialStatement]:
+        return [self._decode(row) for row in super().get_multi(db, skip=skip, limit=limit)]
+
     def get_by_type_and_period(self, db: Session, *,
                                statement_type: models.FinancialStatementTypeEnum,
                                fiscal_year_id: str,
                                period_end_date: models.date) -> Optional[models.FinancialStatement]:
-        return db.query(self.model).filter(
+        return self._decode(db.query(self.model).filter(
             self.model.statement_type == statement_type,
             self.model.fiscal_year_id == fiscal_year_id,
             self.model.period_end_date == period_end_date
-        ).first()
+        ).first())
 
 financial_statement = CRUDFinancialStatement(models.FinancialStatement)
 

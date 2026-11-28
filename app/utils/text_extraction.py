@@ -55,21 +55,33 @@ def _normalize_date_match(match_groups: tuple, group_names: list) -> str:
 
 
 def find_dates(text: str) -> List[str]:
-    """Finds dates in various common formats and returns them as 'YYYY-MM-DD' strings."""
+    """
+    Finds dates in various common formats and returns them as 'YYYY-MM-DD' strings.
+
+    Ambiguous numeric dates (``05.01.2024``) match several patterns at once. The
+    previous version added **every** interpretation, so one date on the invoice
+    produced two entries (``2024-01-05`` *and* ``2024-05-01``) and the "latest
+    date" heuristic could pick the wrong one. A match that overlaps an
+    already-consumed span is now skipped, and the patterns are ordered so the
+    unambiguous formats win first.
+    """
     found_dates = set()
+    consumed: List[tuple] = []
+
+    def _overlaps(start: int, end: int) -> bool:
+        return any(not (end <= s or start >= e) for s, e in consumed)
+
     for pattern, _, group_names in DATE_PATTERNS:
         for match in pattern.finditer(text):
+            if _overlaps(match.start(), match.end()):
+                continue
             try:
-                # Reconstruct a parseable string if needed, or use strptime directly if pattern matches format string
-                # For simplicity, let's assume direct strptime can work if groups are ordered correctly for the format string.
-                # A more robust way: normalize parts then format.
-
-                # Normalized approach:
                 date_str_standardized = _normalize_date_match(match.groups(), group_names)
                 if date_str_standardized:
                     # Validate if it's a real date (e.g. not Feb 30)
                     datetime.strptime(date_str_standardized, "%Y-%m-%d")
                     found_dates.add(date_str_standardized)
+                    consumed.append((match.start(), match.end()))
             except ValueError:
                 # Not a valid date (e.g., Feb 30) or parsing issue
                 continue
@@ -88,30 +100,47 @@ AMOUNT_PATTERN_SIMPLE = re.compile(r"\b\d{1,3}(?:[,\s]\d{3})*(?:\.\d{2})\b|\b\d+
 # More specific for "Total", "Montant Total", "Net Amount" type lines
 TOTAL_KEYWORDS = ["total", "net amount", "montant total", "payable", "due amount", "balance due"]
 AMOUNT_LINE_PATTERN = re.compile(
-    r"^(.*(?:{}).*?)(\d{{1,3}}(?:[,\s]\d{{3}})*(?:\.\d{{1,2}})?|\d+(?:\.\d{{1,2}})?)\b".format("|".join(TOTAL_KEYWORDS)),
+    r"^(?:.*?(?:{}))[^\d]*?(\d{{1,3}}(?:[,\s]\d{{3}})*(?:\.\d{{1,2}})?|\d+(?:\.\d{{1,2}})?)\b".format("|".join(TOTAL_KEYWORDS)),
     re.IGNORECASE | re.MULTILINE
 )
 
 
 def find_amounts(text: str) -> List[float]:
-    """Finds monetary amounts in text. Returns list of floats."""
+    """
+    Finds monetary amounts in text. Returns list of floats, largest first.
+
+    Two bugs made this unusable on a real invoice:
+
+    * ``AMOUNT_LINE_PATTERN`` is greedy on the left (``^(.*total.*?)``), so on a
+      line holding several figures it swallowed everything up to the **last**
+      number and reported only that one — ``"Total amount due: $1,234.56.
+      Subtotal 999.00. Tax 235.56"`` returned ``[999.0]``, losing the total.
+    * The general pattern was only consulted when the keyword pass found
+      *nothing*, so a single "Total" line hid every other amount on the invoice.
+
+    The keyword pass now takes the **first** number after the keyword (the one
+    the keyword actually introduces), and the general pass always runs, so the
+    full set of amounts is reported.
+    """
     amounts = []
-    # First, try to find amounts on lines with "total" keywords
+
+    # Pass 1: numbers introduced by a "total"-like keyword.
     for match in AMOUNT_LINE_PATTERN.finditer(text):
-        amount_str = match.group(2).replace(',', '').replace(' ', '')
+        # The keyword group is non-capturing, so the amount is group 1.
+        amount_str = match.group(1).replace(',', '').replace(' ', '')
         try:
             amounts.append(float(amount_str))
         except ValueError:
             continue
 
-    # If no "total" amounts found, or to supplement, use the general pattern
-    if not amounts:
-        for match in AMOUNT_PATTERN_SIMPLE.finditer(text):
-            amount_str = match.group(0).replace(',', '').replace(' ', '')
-            try:
-                amounts.append(float(amount_str))
-            except ValueError:
-                continue
+    # Pass 2: every other amount-looking number. Always runs: a "Total" line
+    # must not hide the line items.
+    for match in AMOUNT_PATTERN_SIMPLE.finditer(text):
+        amount_str = match.group(0).replace(',', '').replace(' ', '')
+        try:
+            amounts.append(float(amount_str))
+        except ValueError:
+            continue
 
     # Remove duplicates and sort (largest first is common for "total")
     return sorted(list(set(amounts)), reverse=True)
@@ -124,7 +153,14 @@ VENDOR_INDICATORS = ["invoice from:", "bill from:", "sold by:", "issued by:"] # 
 COMPANY_SUFFIXES = ["Ltd", "Inc", "LLC", "Corp", "Limited", "Incorporated", "S.A.", "SARL", "GmbH"]
 
 def find_vendor_names(text: str) -> List[str]:
-    """Attempts to find potential vendor names. Highly heuristic."""
+    """
+    Attempts to find potential vendor names. Highly heuristic.
+
+    The suffix branch used to keep only the text *before* the suffix, so
+    ``"Super Goods Inc."`` was reported as ``"Super Goods"`` — the legal form
+    that identifies the company was dropped. The suffix is now kept, and the
+    indicator branch no longer re-adds a duplicate of the same line.
+    """
     potential_vendors = []
     lines = text.splitlines()
 
@@ -140,11 +176,14 @@ def find_vendor_names(text: str) -> List[str]:
         # Check for company suffixes
         for suffix in COMPANY_SUFFIXES:
             if re.search(r'\b' + re.escape(suffix) + r'\b\.?', cleaned_line, re.IGNORECASE):
-                # Try to capture the text before the suffix on the same line
-                parts = re.split(r'\b' + re.escape(suffix) + r'\b\.?', cleaned_line, flags=re.IGNORECASE)
-                if parts[0].strip():
-                    # Heuristic: assume the part before the suffix is the company name
-                    company_name_candidate = parts[0].strip()
+                # Keep the whole line up to the end of the suffix: the legal form
+                # ("Inc.", "SARL", "GmbH") is part of the company name.
+                match = re.search(
+                    r'^(.*?\b' + re.escape(suffix) + r'\b\.?)',
+                    cleaned_line, re.IGNORECASE,
+                )
+                if match:
+                    company_name_candidate = match.group(1).strip()
                     # Avoid just "Tel:", "Fax:", etc. common on letterheads
                     if not any(kw in company_name_candidate.lower() for kw in ["tel:", "fax:", "email:", "vat:", "phone:"]):
                          if company_name_candidate and len(company_name_candidate) > 2:
@@ -159,9 +198,23 @@ def find_vendor_names(text: str) -> List[str]:
                  potential_vendors.append(line.title())
 
 
-    # Filter out duplicates and very short names
-    unique_vendors = sorted(list(set(v for v in potential_vendors if len(v) > 3)), key=len)
-    return unique_vendors[:5] # Return top 5 candidates by length/occurrence or other heuristic
+    # Filter out duplicates and very short names, keeping **document order**.
+    #
+    # The previous version sorted by length, so the shortest candidate became
+    # ``primary_vendor`` — on a real invoice that is the "Bill To" customer
+    # ("Client Corp"), not the issuer. The first candidate in reading order is
+    # the letterhead, which is what a vendor name is.
+    seen = set()
+    unique_vendors = []
+    for vendor in potential_vendors:
+        if len(vendor) <= 3:
+            continue
+        key = vendor.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        unique_vendors.append(vendor)
+    return unique_vendors[:5]
 
 def parse_invoice_text(text: str) -> Dict[str, Any]:
     """

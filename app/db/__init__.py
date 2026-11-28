@@ -2,7 +2,13 @@ import os
 
 # Expose the connection module and its key components at the package level
 from . import connection
-from .connection import get_db_connection, initialize_engine_and_session, engine, SessionLocal
+from .connection import (
+    get_db_connection,
+    get_raw_sqlite_connection,
+    initialize_engine_and_session,
+    engine,
+    SessionLocal,
+)
 
 # Conditionally import CRUD modules only if not running in Alembic context
 # if 'ALEMBIC_VERSION' not in os.environ:
@@ -12,6 +18,7 @@ from .connection import get_db_connection, initialize_engine_and_session, engine
 __all__ = [
     'connection',
     'get_db_connection',
+    'get_raw_sqlite_connection',
     'initialize_engine_and_session',
     'engine',
     'SessionLocal',

@@ -2690,7 +2690,7 @@ CREATE TABLE IF NOT EXISTS user_motivational_messages (
         try:
             logging.info("DEBUG_INIT_DB: Importing SQLAlchemy model modules...")
             # import db.common_models # For Products, etc.
-            import accounting.models
+            import app.accounting.models
             import b2c.ges_restaurant.models
             import calculator.models
             # Add any other modules containing SQLAlchemy models that use MainBase
@@ -2923,7 +2923,7 @@ CREATE TABLE IF NOT EXISTS user_motivational_messages (
             import b2c.ges_restaurant.models # This registers restaurant models with MainBase
             logging.info("DEBUG_INIT_DB: Imported b2c.ges_restaurant.models for schema creation with MainBase.")
             # Also ensure accounting models are imported if they share MainBase
-            import accounting.models # This registers accounting models with MainBase
+            import app.accounting.models # This registers accounting models with MainBase
             logging.info("DEBUG_INIT_DB: Imported accounting.models for schema creation with MainBase.")
         except ImportError as e_import_models_for_mainbase:
             logging.error(f"DEBUG_INIT_DB: Failed to import additional models (b2c or accounting) for MainBase: {e_import_models_for_mainbase}")

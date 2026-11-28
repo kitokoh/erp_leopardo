@@ -5,6 +5,8 @@ from sqlalchemy.exc import IntegrityError
 from datetime import date, datetime # Ensure date is imported
 
 from app.db.session_manager import get_db
+from app.security.access import require_module_read, require_module_write
+from app.security.policies import canonical_role
 from .auth import get_current_active_user
 from .models import (
     UserInDB,
@@ -23,13 +25,22 @@ router = APIRouter(
 
 # --- Helper for Permissions (Basic) ---
 def check_admin_permission(user: UserInDB):
-    # Basic permission check, adapt to your actual roles
-    if not user or user.role not in ["admin", "hr_manager"]: # Assuming role is a field in UserInDB
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
+    # The comparison used to be ``user.role not in ["admin", "hr_manager"]``.
+    # Neither name exists in the role referential (``roles.role_name`` holds
+    # ``Administrator`` / ``super_admin`` / ``Operator`` / ``standard_user`` /
+    # ``read_only_user``), so the check was true for every real account — the
+    # administrator included — and no leave type, balance or approval could ever
+    # be managed. ``canonical_role`` translates the legacy names.
+    if not user or canonical_role(user.role) not in ("Administrator", "super_admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "leave_admin_required", "detail": "Not enough permissions"},
+        )
 
 # --- API Endpoints for Leave Types ---
 
-@router.post("/types/", response_model=LeaveTypeResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/types/", response_model=LeaveTypeResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("leave"))])
 def create_leave_type_endpoint(
     leave_type_data: LeaveTypeCreate,
     db: Session = Depends(get_db),
@@ -42,18 +53,21 @@ def create_leave_type_endpoint(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Leave type with this name already exists.")
 
-@router.get("/types/", response_model=List[LeaveTypeResponse])
+@router.get("/types/", response_model=List[LeaveTypeResponse],
+            dependencies=[Depends(require_module_read("leave"))])
 def read_leave_types_endpoint(skip: int = 0, limit: int = 100, db: Session = Depends(get_db)):
     return leave_crud.get_leave_types(db=db, skip=skip, limit=limit)
 
-@router.get("/types/{type_id}", response_model=LeaveTypeResponse)
+@router.get("/types/{type_id}", response_model=LeaveTypeResponse,
+            dependencies=[Depends(require_module_read("leave"))])
 def read_leave_type_endpoint(type_id: int, db: Session = Depends(get_db)):
     db_leave_type = leave_crud.get_leave_type(db, leave_type_id=type_id)
     if db_leave_type is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leave type not found")
     return db_leave_type
 
-@router.put("/types/{type_id}", response_model=LeaveTypeResponse)
+@router.put("/types/{type_id}", response_model=LeaveTypeResponse,
+            dependencies=[Depends(require_module_write("leave"))])
 def update_leave_type_endpoint(
     type_id: int,
     leave_type_data: LeaveTypeBase, # As per spec for update
@@ -71,7 +85,8 @@ def update_leave_type_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leave type not found for update")
     return updated_leave_type
 
-@router.delete("/types/{type_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/types/{type_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("leave"))])
 def delete_leave_type_endpoint(
     type_id: int,
     db: Session = Depends(get_db),
@@ -85,7 +100,8 @@ def delete_leave_type_endpoint(
 
 # --- API Endpoints for Leave Balances ---
 
-@router.post("/balances/", response_model=LeaveBalanceResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/balances/", response_model=LeaveBalanceResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("leave"))])
 def create_leave_balance_endpoint(
     balance_data: LeaveBalanceCreate,
     db: Session = Depends(get_db),
@@ -105,7 +121,8 @@ def create_leave_balance_endpoint(
         db.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Leave balance for this employee, leave type, and year already exists.")
 
-@router.get("/balances/employee/{employee_id}", response_model=List[LeaveBalanceResponse])
+@router.get("/balances/employee/{employee_id}", response_model=List[LeaveBalanceResponse],
+            dependencies=[Depends(require_module_read("leave"))])
 def read_employee_leave_balances_endpoint(
     employee_id: str,
     year: Optional[int] = None,
@@ -113,12 +130,13 @@ def read_employee_leave_balances_endpoint(
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     # Permission: User can see their own, or admin can see any
-    if not (current_user.user_id == employee_id or current_user.role in ["admin", "hr_manager"]):
+    if not (current_user.user_id == employee_id or canonical_role(current_user.role) in ("Administrator", "super_admin")):
          check_admin_permission(current_user) # Effectively, if not own, must be admin
 
     return leave_crud.get_leave_balances_for_employee(db=db, employee_id=employee_id, year=year)
 
-@router.put("/balances/{balance_id}", response_model=LeaveBalanceResponse)
+@router.put("/balances/{balance_id}", response_model=LeaveBalanceResponse,
+            dependencies=[Depends(require_module_write("leave"))])
 def update_leave_balance_endpoint(
     balance_id: int,
     balance_data: LeaveBalanceUpdate,
@@ -133,7 +151,8 @@ def update_leave_balance_endpoint(
 
 # --- API Endpoints for Leave Requests ---
 
-@router.post("/requests/", response_model=LeaveRequestResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/requests/", response_model=LeaveRequestResponse, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("leave"))])
 def submit_leave_request_endpoint(
     request_data: LeaveRequestCreate,
     db: Session = Depends(get_db),
@@ -171,7 +190,8 @@ def submit_leave_request_endpoint(
 
     return leave_crud.create_leave_request(db=db, employee_id=employee_id, leave_request_data=request_data)
 
-@router.get("/requests/my", response_model=List[LeaveRequestResponse])
+@router.get("/requests/my", response_model=List[LeaveRequestResponse],
+            dependencies=[Depends(require_module_read("leave"))])
 def read_my_leave_requests_endpoint(
     skip: int = 0, limit: int = 100,
     db: Session = Depends(get_db),
@@ -180,7 +200,8 @@ def read_my_leave_requests_endpoint(
     employee_id = current_user.user_id
     return leave_crud.get_leave_requests_for_employee(db=db, employee_id=employee_id, skip=skip, limit=limit)
 
-@router.get("/requests/{request_id}", response_model=LeaveRequestResponse)
+@router.get("/requests/{request_id}", response_model=LeaveRequestResponse,
+            dependencies=[Depends(require_module_read("leave"))])
 def read_leave_request_endpoint(
     request_id: int,
     db: Session = Depends(get_db),
@@ -191,12 +212,13 @@ def read_leave_request_endpoint(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leave request not found")
 
     # Permission: User can see their own, or admin can see any
-    if not (current_user.user_id == db_leave_request.employee_id or current_user.role in ["admin", "hr_manager"]):
+    if not (current_user.user_id == db_leave_request.employee_id or canonical_role(current_user.role) in ("Administrator", "super_admin")):
         check_admin_permission(current_user) # Effectively, if not own, must be admin
 
     return db_leave_request
 
-@router.get("/requests/", response_model=List[LeaveRequestResponse])
+@router.get("/requests/", response_model=List[LeaveRequestResponse],
+            dependencies=[Depends(require_module_read("leave"))])
 def read_all_leave_requests_endpoint(
     status_filter: Optional[LeaveRequestStatusEnum] = None, # Use the actual Enum for query param validation by FastAPI
     employee_id: Optional[str] = None,
@@ -254,7 +276,8 @@ def read_all_leave_requests_endpoint(
              raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Please provide a filter (status or employee_id).")
 
 
-@router.patch("/requests/{request_id}/status", response_model=LeaveRequestResponse)
+@router.patch("/requests/{request_id}/status", response_model=LeaveRequestResponse,
+               dependencies=[Depends(require_module_write("leave"))])
 def update_leave_request_status_endpoint(
     request_id: int,
     status_update: LeaveRequestUpdate, # Contains new status (string) and comments

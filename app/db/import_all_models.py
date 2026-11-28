@@ -98,6 +98,7 @@ from app.models.db.products.productdimensions import *
 from app.models.db.products.productequivalencies import *
 from app.models.db.products.productmedialinks import *
 from app.models.db.projects.project import *
+from app.models.db.projects.milestone import *
 from app.models.db.settings.applicationsettings import *
 from app.models.db.settings.companycalendarsettings import *
 from app.models.db.settings.status_setting import *

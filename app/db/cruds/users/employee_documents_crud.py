@@ -1,6 +1,7 @@
 from typing import Optional, List
-from sqlalchemy.orm import Session
+from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 from datetime import datetime
 
 # Assuming your project structure allows these imports
@@ -90,13 +91,60 @@ def get_employee_documents_for_employee(
     db: Session,
     employee_id: str,
     category_id: Optional[int] = None,
+    file_type: Optional[str] = None,
+    search: Optional[str] = None,
     skip: int = 0,
     limit: int = 100
 ) -> List[EmployeeDocument]:
+    """
+    Lists an employee's documents, filtered and paginated **in SQL**.
+
+    The filters and the page window are part of the query (``WHERE`` /
+    ``OFFSET`` / ``LIMIT``), so an employee with hundreds of files costs one page
+    of rows. ``count_employee_documents_for_employee`` applies the same
+    predicate, so a page and its total cannot disagree.
+    """
+    query = _employee_documents_query(
+        db, employee_id, category_id=category_id, file_type=file_type, search=search
+    )
+    return query.order_by(EmployeeDocument.uploaded_at.desc()).offset(skip).limit(limit).all()
+
+
+def _employee_documents_query(
+    db: Session,
+    employee_id: str,
+    category_id: Optional[int] = None,
+    file_type: Optional[str] = None,
+    search: Optional[str] = None,
+):
+    """Shared predicate of the employee-document listing and its count."""
     query = db.query(EmployeeDocument).filter(EmployeeDocument.employee_id == employee_id)
     if category_id is not None:
         query = query.filter(EmployeeDocument.document_category_id == category_id)
-    return query.order_by(EmployeeDocument.uploaded_at.desc()).offset(skip).limit(limit).all()
+    if file_type:
+        query = query.filter(EmployeeDocument.file_type == file_type)
+    if search and not search.isspace():
+        pattern = f"%{search.lower()}%"
+        query = query.filter(
+            or_(
+                func.lower(EmployeeDocument.file_name).like(pattern),
+                func.lower(EmployeeDocument.description).like(pattern),
+            )
+        )
+    return query
+
+
+def count_employee_documents_for_employee(
+    db: Session,
+    employee_id: str,
+    category_id: Optional[int] = None,
+    file_type: Optional[str] = None,
+    search: Optional[str] = None,
+) -> int:
+    """Counts the documents matching the listing's filters (``COUNT(*)`` in SQL)."""
+    return _employee_documents_query(
+        db, employee_id, category_id=category_id, file_type=file_type, search=search
+    ).count()
 
 def update_employee_document(
     db: Session, document_id: str, doc_update_data: EmployeeDocumentUpdate

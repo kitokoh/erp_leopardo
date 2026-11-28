@@ -1,358 +1,274 @@
 """
-CRUD (Create, Read, Update, Delete) operations for the InternalStockItems table.
+CRUD operations for the ``internal_stock_items`` table.
 
-This module provides functions to manage internal stock items, including adding,
-retrieving, updating, and soft-deleting items.
+What was wrong
+--------------
+This module was written against a table that does not exist. It inserted into
+``manufacturer``, ``supplier``, ``current_stock_level``, ``custom_fields``,
+``is_deleted`` and ``deleted_at`` — none of which the migrated schema has (the
+real columns are ``item_name``, ``item_code``, ``category``, ``description``,
+``quantity``, ``unit_of_measure``). Every ``add_item`` therefore failed with
+``no such column``, and the failure was swallowed into
+``{'success': False, 'error': ...}``, so the stock module looked like it worked
+while persisting nothing.
+
+It also could not be called at all: ``_manage_conn`` passes ``conn`` as a
+keyword argument, while each method declared it as the *first positional*
+parameter, so ``add_item(data, conn=conn)`` raised
+``TypeError: got multiple values for argument 'conn'``. ``conn`` is now
+keyword-only with a default, which is what the decorator expects.
+
+Soft delete
+-----------
+The schema has no ``is_deleted`` / ``deleted_at`` column, so ``delete_item`` is a
+real ``DELETE``. Nothing else in the application references a stock row, so
+there is no history to preserve; inventing a soft-delete column would have meant
+a migration for a behaviour no caller asks for.
+
+The public surface (function names and the ``{'success': ..., 'id': ...}``
+return shape) is unchanged, so the desktop callers keep working.
 """
-import sqlite3
-import uuid
+
 import logging
-import json
+import uuid
 from datetime import datetime
-from typing import Dict, Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 from ..generic_crud import _manage_conn, object_to_dict
 
 logger = logging.getLogger(__name__)
 
+# Columns a caller may write. Anything else in a payload is ignored, so a caller
+# cannot set ``created_at`` / ``updated_at`` directly.
+_WRITABLE_FIELDS = (
+    "item_name",
+    "item_code",
+    "category",
+    "description",
+    "quantity",
+    "unit_of_measure",
+)
+
+
 class InternalStockItemsCRUD:
-    """
-    Manages CRUD operations for the InternalStockItems table.
-    """
+    """CRUD operations for the ``internal_stock_items`` table."""
 
     @_manage_conn
-    def add_item(self, conn: sqlite3.Connection, item_data: Dict[str, Any]) -> Dict[str, Any]:
+    def add_item(self, item_data: Dict[str, Any], conn=None) -> Dict[str, Any]:
         """
-        Adds a new internal stock item to the database.
+        Adds a new internal stock item.
 
         Args:
-            conn: The database connection object.
-            item_data: A dictionary containing the item's details.
-                Required key: 'item_name' (str).
-                Optional keys: 'item_code' (str), 'description' (str), 'category' (str),
-                               'manufacturer' (str), 'supplier' (str), 'unit_of_measure' (str),
-                               'current_stock_level' (int), 'custom_fields' (dict or JSON str).
+            item_data: the item's details. Required key: ``item_name``.
+            conn: managed by the decorator.
 
         Returns:
-            A dictionary with 'success' (bool) and either 'id' (str, the new item_id)
-            or 'error' (str) message.
+            ``{'success': True, 'id': <item_id>}`` or
+            ``{'success': False, 'error': <message>}``.
         """
-        cursor = conn.cursor()
+        if not item_data.get("item_name"):
+            return {"success": False, "error": "Item name is required."}
+
         item_id = str(uuid.uuid4())
-        current_time = datetime.utcnow().isoformat()
-
-        if not item_data.get('item_name'):
-            return {'success': False, 'error': 'Item name is required.'}
-
-        custom_fields_str = None
-        if 'custom_fields' in item_data:
-            if isinstance(item_data['custom_fields'], dict):
-                custom_fields_str = json.dumps(item_data['custom_fields'])
-            elif isinstance(item_data['custom_fields'], str):
-                # Assume it's a valid JSON string, or let DB handle error if not
-                custom_fields_str = item_data['custom_fields']
-            else:
-                return {'success': False, 'error': 'custom_fields must be a dictionary or a JSON string.'}
+        now = datetime.utcnow().isoformat()
 
         sql = """
             INSERT INTO internal_stock_items (
-                item_id, item_name, item_code, description, category, manufacturer,
-                supplier, unit_of_measure, current_stock_level, custom_fields,
-                is_deleted, deleted_at, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                item_id, item_name, item_code, category, description,
+                quantity, unit_of_measure, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         params = (
             item_id,
-            item_data['item_name'],
-            item_data.get('item_code'),
-            item_data.get('description'),
-            item_data.get('category'),
-            item_data.get('manufacturer'),
-            item_data.get('supplier'),
-            item_data.get('unit_of_measure'),
-            item_data.get('current_stock_level', 0),
-            custom_fields_str,
-            0, # is_deleted
-            None, # deleted_at
-            current_time,
-            current_time
+            item_data["item_name"],
+            item_data.get("item_code"),
+            item_data.get("category"),
+            item_data.get("description"),
+            item_data.get("quantity"),
+            item_data.get("unit_of_measure"),
+            now,
+            now,
         )
         try:
-            cursor.execute(sql, params)
-            conn.commit()
-            logger.info(f"Internal stock item added successfully: {item_id} - {item_data['item_name']}")
-            return {'success': True, 'id': item_id}
-        except sqlite3.IntegrityError as e:
-            logger.error(f"Integrity error adding internal stock item: {e}. Data: {item_data}", exc_info=True)
-            if "UNIQUE constraint failed: InternalStockItems.item_code" in str(e):
-                return {'success': False, 'error': f"Item code '{item_data.get('item_code')}' already exists."}
-            return {'success': False, 'error': f"Database integrity error: {e}"}
-        except Exception as e:
-            logger.error(f"Unexpected error adding internal stock item: {e}. Data: {item_data}", exc_info=True)
-            return {'success': False, 'error': f"An unexpected error occurred: {e}"}
+            conn.execute(sql, params)
+            logger.info("Internal stock item added: %s - %s", item_id, item_data["item_name"])
+            return {"success": True, "id": item_id}
+        except Exception as exc:  # sqlite3.IntegrityError included
+            message = str(exc)
+            if "UNIQUE" in message.upper() and "item_code" in message:
+                return {
+                    "success": False,
+                    "error": f"Item code '{item_data.get('item_code')}' already exists.",
+                }
+            logger.error("Error adding internal stock item: %s", exc, exc_info=True)
+            return {"success": False, "error": f"Database error: {exc}"}
 
     @_manage_conn
-    def get_item_by_id(self, conn: sqlite3.Connection, item_id: str, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
-        """
-        Fetches an internal stock item by its item_id.
-
-        Args:
-            conn: The database connection object.
-            item_id: The UUID string of the item.
-            include_deleted: If True, includes items even if they are soft-deleted.
-
-        Returns:
-            A dictionary representing the item if found, otherwise None.
-            Returns None on error as well, with error logged.
-        """
-        cursor = conn.cursor()
-        sql = "SELECT * FROM internal_stock_items WHERE item_id = ?"
-        params = [item_id]
-        if not include_deleted:
-            sql += " AND is_deleted = 0"
-
+    def get_item_by_id(self, item_id: str, conn=None) -> Optional[Dict[str, Any]]:
+        """Fetches an item by its ``item_id``, or ``None``."""
         try:
-            cursor.execute(sql, tuple(params))
+            cursor = conn.execute(
+                "SELECT * FROM internal_stock_items WHERE item_id = ?", (item_id,)
+            )
             row = cursor.fetchone()
-            if row:
-                item = object_to_dict(row)
-                if item.get('custom_fields'): # Attempt to parse JSON
-                    try:
-                        item['custom_fields'] = json.loads(item['custom_fields'])
-                    except json.JSONDecodeError:
-                        logger.warning(f"Could not parse custom_fields JSON for item {item_id}: {item['custom_fields']}")
-                        # Keep as string if parsing fails
-                return item
-            return None
-        except Exception as e:
-            logger.error(f"Error getting internal stock item by ID {item_id}: {e}", exc_info=True)
+            return object_to_dict(row) if row else None
+        except Exception as exc:
+            logger.error("Error getting stock item %s: %s", item_id, exc, exc_info=True)
             return None
 
     @_manage_conn
-    def get_item_by_code(self, conn: sqlite3.Connection, item_code: str, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
-        """
-        Fetches an internal stock item by its unique item_code.
-
-        Args:
-            conn: The database connection object.
-            item_code: The item code.
-            include_deleted: If True, includes items even if they are soft-deleted.
-
-        Returns:
-            A dictionary representing the item if found, otherwise None.
-        """
-        cursor = conn.cursor()
-        sql = "SELECT * FROM internal_stock_items WHERE item_code = ?"
-        params = [item_code]
-        if not include_deleted:
-            sql += " AND is_deleted = 0"
-
+    def get_item_by_code(self, item_code: str, conn=None) -> Optional[Dict[str, Any]]:
+        """Fetches an item by its unique ``item_code``, or ``None``."""
         try:
-            cursor.execute(sql, tuple(params))
+            cursor = conn.execute(
+                "SELECT * FROM internal_stock_items WHERE item_code = ?", (item_code,)
+            )
             row = cursor.fetchone()
-            if row:
-                item = object_to_dict(row)
-                if item.get('custom_fields'):
-                    try:
-                        item['custom_fields'] = json.loads(item['custom_fields'])
-                    except json.JSONDecodeError:
-                        logger.warning(f"Could not parse custom_fields JSON for item code {item_code}: {item['custom_fields']}")
-                return item
-            return None
-        except Exception as e:
-            logger.error(f"Error getting internal stock item by code {item_code}: {e}", exc_info=True)
+            return object_to_dict(row) if row else None
+        except Exception as exc:
+            logger.error("Error getting stock item by code %s: %s", item_code, exc, exc_info=True)
             return None
 
     @_manage_conn
-    def get_items(self, conn: sqlite3.Connection, filters: Optional[Dict[str, Any]] = None,
-                  limit: Optional[int] = None, offset: int = 0, include_deleted: bool = False) -> List[Dict[str, Any]]:
+    def get_items(
+        self,
+        filters: Optional[Dict[str, Any]] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        conn=None,
+    ) -> List[Dict[str, Any]]:
         """
-        Retrieves multiple internal stock items with optional filtering and pagination.
+        Lists items with optional filtering and pagination.
 
-        Args:
-            conn: The database connection object.
-            filters: A dictionary of filters to apply.
-                     Valid keys: 'category', 'item_name' (for LIKE '%value%'), 'manufacturer', 'supplier'.
-            limit: Maximum number of items to return.
-            offset: Number of items to skip for pagination.
-            include_deleted: If True, includes soft-deleted items.
+        Filters and the page window are part of the query (``WHERE`` /
+        ``LIMIT`` / ``OFFSET``), so a large stock costs one page of rows.
 
-        Returns:
-            A list of dictionaries, where each dictionary represents an item.
-            Returns an empty list if no items match or an error occurs.
+        Valid filter keys: ``category`` (exact), ``item_name`` (partial),
+        ``item_code`` (exact).
         """
-        cursor = conn.cursor()
         sql = "SELECT * FROM internal_stock_items"
-        where_clauses = []
-        params = []
-
-        if not include_deleted:
-            where_clauses.append("is_deleted = 0")
+        where_clauses: List[str] = []
+        params: List[Any] = []
 
         if filters:
-            if 'category' in filters:
+            if filters.get("category"):
                 where_clauses.append("category = ?")
-                params.append(filters['category'])
-            if 'item_name' in filters: # Partial match for item_name
+                params.append(filters["category"])
+            if filters.get("item_name"):
                 where_clauses.append("item_name LIKE ?")
                 params.append(f"%{filters['item_name']}%")
-            if 'manufacturer' in filters:
-                where_clauses.append("manufacturer = ?")
-                params.append(filters['manufacturer'])
-            if 'supplier' in filters:
-                where_clauses.append("supplier = ?")
-                params.append(filters['supplier'])
+            if filters.get("item_code"):
+                where_clauses.append("item_code = ?")
+                params.append(filters["item_code"])
 
         if where_clauses:
             sql += " WHERE " + " AND ".join(where_clauses)
 
-        sql += " ORDER BY item_name ASC" # Default ordering
+        sql += " ORDER BY item_name ASC"
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
-        if offset > 0: # LIMIT must be present for OFFSET to work in SQLite if not using -1 for limit
-            if limit is None:
-                sql += " LIMIT -1" # SQLite specific: -1 means no limit, but allows OFFSET
-            sql += " OFFSET ?"
+            if offset > 0:
+                sql += " OFFSET ?"
+                params.append(offset)
+        elif offset > 0:
+            # SQLite needs a LIMIT before an OFFSET; -1 means "no limit".
+            sql += " LIMIT -1 OFFSET ?"
             params.append(offset)
 
         try:
-            cursor.execute(sql, tuple(params))
-            rows = cursor.fetchall()
-            items = []
-            for row in rows:
-                item = object_to_dict(row)
-                if item.get('custom_fields'):
-                    try:
-                        item['custom_fields'] = json.loads(item['custom_fields'])
-                    except json.JSONDecodeError:
-                         logger.warning(f"Could not parse custom_fields for item {item.get('item_id')}")
-                items.append(item)
-            return items
-        except Exception as e:
-            logger.error(f"Error getting internal stock items: {e}. Filters: {filters}", exc_info=True)
+            cursor = conn.execute(sql, tuple(params))
+            return [object_to_dict(row) for row in cursor.fetchall()]
+        except Exception as exc:
+            logger.error("Error listing stock items: %s", exc, exc_info=True)
             return []
 
     @_manage_conn
-    def update_item(self, conn: sqlite3.Connection, item_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:
+    def update_item(self, item_id: str, update_data: Dict[str, Any], conn=None) -> Dict[str, Any]:
         """
-        Updates an existing internal stock item.
+        Updates an existing item.
 
-        Args:
-            conn: The database connection object.
-            item_id: The UUID string of the item to update.
-            update_data: A dictionary containing fields to update.
-                         Allowed fields: 'item_name', 'item_code', 'description', 'category',
-                                         'manufacturer', 'supplier', 'unit_of_measure',
-                                         'current_stock_level', 'custom_fields',
-                                         'is_deleted', 'deleted_at'.
-
-        Returns:
-            A dictionary with 'success' (bool) and 'error' (str, if any).
+        Returns ``{'success': True}`` or ``{'success': False, 'error': ...}``.
         """
-        cursor = conn.cursor()
-        current_time = datetime.utcnow().isoformat()
-
-        fields_to_update = []
-        values = []
-
-        allowed_fields = [
-            'item_name', 'item_code', 'description', 'category', 'manufacturer',
-            'supplier', 'unit_of_measure', 'current_stock_level', 'custom_fields',
-            'is_deleted', 'deleted_at'
-        ]
+        fields_to_update: List[str] = []
+        values: List[Any] = []
 
         for key, value in update_data.items():
-            if key in allowed_fields:
-                if key == 'custom_fields':
-                    if isinstance(value, dict):
-                        fields_to_update.append("custom_fields = ?")
-                        values.append(json.dumps(value))
-                    elif isinstance(value, str) or value is None: # Allow setting to null or pre-formatted JSON
-                        fields_to_update.append("custom_fields = ?")
-                        values.append(value)
-                    else:
-                        return {'success': False, 'error': 'custom_fields must be a dictionary, JSON string, or None.'}
-                else:
-                    fields_to_update.append(f"{key} = ?")
-                    values.append(value)
+            if key in _WRITABLE_FIELDS:
+                fields_to_update.append(f"{key} = ?")
+                values.append(value)
 
         if not fields_to_update:
-            return {'success': False, 'error': 'No valid fields provided for update.'}
+            return {"success": False, "error": "No valid fields provided for update."}
 
         fields_to_update.append("updated_at = ?")
-        values.append(current_time)
+        values.append(datetime.utcnow().isoformat())
         values.append(item_id)
 
         sql = f"UPDATE internal_stock_items SET {', '.join(fields_to_update)} WHERE item_id = ?"
-
         try:
-            cursor.execute(sql, tuple(values))
-            conn.commit()
+            cursor = conn.execute(sql, tuple(values))
             if cursor.rowcount == 0:
-                logger.warning(f"No internal stock item found with ID {item_id} to update, or data was the same.")
-                return {'success': False, 'error': 'Item not found or no changes made.'}
-            logger.info(f"Internal stock item updated successfully: {item_id}")
-            return {'success': True}
-        except sqlite3.IntegrityError as e:
-            logger.error(f"Integrity error updating item {item_id}: {e}. Data: {update_data}", exc_info=True)
-            if "UNIQUE constraint failed: InternalStockItems.item_code" in str(e):
-                return {'success': False, 'error': f"Item code '{update_data.get('item_code')}' already exists for another item."}
-            return {'success': False, 'error': f"Database integrity error: {e}"}
-        except Exception as e:
-            logger.error(f"Unexpected error updating item {item_id}: {e}. Data: {update_data}", exc_info=True)
-            return {'success': False, 'error': f"An unexpected error occurred: {e}"}
+                return {"success": False, "error": "Item not found or no changes made."}
+            logger.info("Internal stock item updated: %s", item_id)
+            return {"success": True}
+        except Exception as exc:
+            message = str(exc)
+            if "UNIQUE" in message.upper() and "item_code" in message:
+                return {
+                    "success": False,
+                    "error": f"Item code '{update_data.get('item_code')}' already exists for another item.",
+                }
+            logger.error("Error updating stock item %s: %s", item_id, exc, exc_info=True)
+            return {"success": False, "error": f"Database error: {exc}"}
 
     @_manage_conn
-    def delete_item(self, conn: sqlite3.Connection, item_id: str) -> Dict[str, Any]:
+    def delete_item(self, item_id: str, conn=None) -> Dict[str, Any]:
         """
-        Soft deletes an internal stock item by setting is_deleted = 1 and recording deleted_at.
+        Deletes an item.
 
-        Args:
-            conn: The database connection object.
-            item_id: The UUID string of the item to soft delete.
-
-        Returns:
-            A dictionary with 'success' (bool) and 'error' (str, if any).
+        The schema has no soft-delete column, so this is a real ``DELETE``.
         """
-        update_data = {
-            "is_deleted": 1,
-            "deleted_at": datetime.utcnow().isoformat()
-        }
-        # Use the existing update_item method to perform the soft delete
-        # This ensures 'updated_at' is also handled correctly.
-        result = self.update_item(item_id=item_id, update_data=update_data, conn_passed=conn)
-        if result['success']:
-            logger.info(f"Internal stock item soft-deleted: {item_id}")
-        else:
-            # update_item already logs, but we can add context
-            logger.warning(f"Soft delete failed for item {item_id}, underlying update error: {result.get('error')}")
-        return result
+        try:
+            cursor = conn.execute(
+                "DELETE FROM internal_stock_items WHERE item_id = ?", (item_id,)
+            )
+            if cursor.rowcount == 0:
+                return {"success": False, "error": "Item not found."}
+            logger.info("Internal stock item deleted: %s", item_id)
+            return {"success": True}
+        except Exception as exc:
+            logger.error("Error deleting stock item %s: %s", item_id, exc, exc_info=True)
+            return {"success": False, "error": f"Database error: {exc}"}
 
     @_manage_conn
-    def get_total_items_count(self, conn: sqlite3.Connection, include_deleted: bool = False) -> int:
-        """
-        Counts the total number of internal stock items.
-
-        Args:
-            conn: The database connection object.
-            include_deleted: If True, counts all items including soft-deleted ones.
-
-        Returns:
-            The total count of items, or 0 if an error occurs.
-        """
-        cursor = conn.cursor()
+    def get_total_items_count(self, filters: Optional[Dict[str, Any]] = None, conn=None) -> int:
+        """Counts the items matching ``filters`` (``COUNT(*)`` in SQL)."""
         sql = "SELECT COUNT(*) FROM internal_stock_items"
-        if not include_deleted:
-            sql += " WHERE is_deleted = 0"
+        where_clauses: List[str] = []
+        params: List[Any] = []
+
+        if filters:
+            if filters.get("category"):
+                where_clauses.append("category = ?")
+                params.append(filters["category"])
+            if filters.get("item_name"):
+                where_clauses.append("item_name LIKE ?")
+                params.append(f"%{filters['item_name']}%")
+            if filters.get("item_code"):
+                where_clauses.append("item_code = ?")
+                params.append(filters["item_code"])
+
+        if where_clauses:
+            sql += " WHERE " + " AND ".join(where_clauses)
 
         try:
-            cursor.execute(sql)
-            count = cursor.fetchone()[0]
-            return count
-        except Exception as e:
-            logger.error(f"Error getting total items count: {e}", exc_info=True)
+            cursor = conn.execute(sql, tuple(params))
+            return cursor.fetchone()[0]
+        except Exception as exc:
+            logger.error("Error counting stock items: %s", exc, exc_info=True)
             return 0
+
 
 # Instantiate the CRUD class for easy import and use
 internal_stock_items_crud_instance = InternalStockItemsCRUD()

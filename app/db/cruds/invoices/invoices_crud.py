@@ -25,10 +25,18 @@ from app.core.config import DATABASE_PATH
 logger = logging.getLogger(__name__) # Initialize logger for this module
 
 def _get_db_connection():
-    """Returns a SQLite connection object to the database."""
-    conn = sqlite3.connect(DATABASE_PATH) # Uses the DATABASE_PATH from the new import logic
-    conn.row_factory = sqlite3.Row
-    return conn
+    """
+    Returns a SQLite connection object to the database.
+
+    Delegates to the central helper instead of calling ``sqlite3.connect``
+    directly. The direct call skipped ``PRAGMA foreign_keys = ON``, which the
+    central helper sets, so SQLite silently accepted an invoice pointing at a
+    client (or project) that does not exist — the foreign keys declared in the
+    schema were never enforced for this module. It also keeps the row factory
+    and the timeout consistent with every other CRUD.
+    """
+    from app.db.connection import get_raw_sqlite_connection
+    return get_raw_sqlite_connection(DATABASE_PATH)
 
 def add_invoice(invoice_data: dict) -> str | None:
     """
@@ -230,27 +238,13 @@ def delete_invoice(invoice_id: str) -> bool:
     finally:
         conn.close()
 
-def list_all_invoices(filters: dict = None, sort_by: str = None, limit: int = None, offset: int = None) -> list[dict]:
+def _build_invoice_where(filters: dict = None) -> tuple[str, list]:
     """
-    Lists all invoices with optional filtering, sorting, and pagination.
+    Builds the ``WHERE`` clause shared by the listing and the count.
 
-    Args:
-        filters: A dictionary of filters. Supported keys:
-                 'payment_status', 'client_id', 'project_id',
-                 'issue_date_start', 'issue_date_end',
-                 'due_date_start', 'due_date_end'.
-        sort_by: Column to sort by, e.g., "issue_date_desc", "total_amount_asc".
-                 Supported columns: issue_date, due_date, total_amount, payment_status.
-        limit: Maximum number of invoices to return.
-        offset: Number of invoices to skip.
-
-    Returns:
-        A list of invoice dictionaries.
+    One builder for both is what makes ``total`` trustworthy: the count and the
+    page can never drift apart because they are built from the same predicate.
     """
-    conn = _get_db_connection()
-    cursor = conn.cursor()
-
-    base_sql = "SELECT * FROM invoices"
     where_clauses = []
     params = []
 
@@ -277,8 +271,54 @@ def list_all_invoices(filters: dict = None, sort_by: str = None, limit: int = No
             where_clauses.append("due_date <= ?")
             params.append(filters['due_date_end'])
 
-    if where_clauses:
-        base_sql += " WHERE " + " AND ".join(where_clauses)
+    where = (" WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    return where, params
+
+
+def count_invoices(filters: dict = None) -> int:
+    """
+    Number of invoices matching ``filters``, before pagination.
+
+    ``list_all_invoices`` already paginates in SQL but never reported a total,
+    so a client could not tell whether another page existed.
+    """
+    conn = _get_db_connection()
+    try:
+        cursor = conn.cursor()
+        where, params = _build_invoice_where(filters)
+        cursor.execute("SELECT COUNT(*) FROM invoices" + where, tuple(params))
+        row = cursor.fetchone()
+        return int(row[0]) if row else 0
+    except sqlite3.Error as e:
+        logger.error(f"Database error in count_invoices with filters {filters}: {e}", exc_info=True)
+        return 0
+    finally:
+        conn.close()
+
+
+def list_all_invoices(filters: dict = None, sort_by: str = None, limit: int = None, offset: int = None) -> list[dict]:
+    """
+    Lists all invoices with optional filtering, sorting, and pagination.
+
+    Args:
+        filters: A dictionary of filters. Supported keys:
+                 'payment_status', 'client_id', 'project_id',
+                 'issue_date_start', 'issue_date_end',
+                 'due_date_start', 'due_date_end'.
+        sort_by: Column to sort by, e.g., "issue_date_desc", "total_amount_asc".
+                 Supported columns: issue_date, due_date, total_amount, payment_status.
+        limit: Maximum number of invoices to return.
+        offset: Number of invoices to skip.
+
+    Returns:
+        A list of invoice dictionaries.
+    """
+    conn = _get_db_connection()
+    cursor = conn.cursor()
+
+    base_sql = "SELECT * FROM invoices"
+    where, params = _build_invoice_where(filters)
+    base_sql += where
 
     if sort_by:
         sort_column, sort_direction = sort_by.rsplit('_', 1)

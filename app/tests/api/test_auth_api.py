@@ -4,7 +4,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, Session
 from app.api.main import app
 from app.db.cruds.users import users_crud as db_manager
-from db.session_manager import Base
+from app.db.session_manager import Base
 from app.core.config import CONFIG
 from app.db.session_manager import get_db as get_db_session
 import logging

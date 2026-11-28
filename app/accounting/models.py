@@ -312,8 +312,13 @@ class ChartOfAccountsRead(ChartOfAccountsBase):
 # --- JournalItem Pydantic Models ---
 class JournalItemBase(BaseModel):
     account_id: str = Field(..., example="uuid_of_cash_account")
-    debit_amount: Decimal = Field(default=0.00, ge=0, decimal_places=2)
-    credit_amount: Decimal = Field(default=0.00, ge=0, decimal_places=2)
+    # The defaults MUST be ``Decimal``, not ``0.00``. Pydantic v2 does not
+    # validate default values, so ``Field(default=0.00)`` left a plain ``float``
+    # on any item that omitted the field, and the entry-level balance check then
+    # died on ``Decimal + float`` — creating a journal entry with a single-sided
+    # line was impossible.
+    debit_amount: Decimal = Field(default=Decimal("0.00"), ge=0, decimal_places=2)
+    credit_amount: Decimal = Field(default=Decimal("0.00"), ge=0, decimal_places=2)
     description: Optional[str] = None
 
     # Validator to ensure that not both debit and credit are zero, or both non-zero

@@ -16,13 +16,25 @@ def _convert_to_dict(row):
     return row
 
 # --- StatusSettings CRUD ---
-def get_status_setting_by_name(name: str, type: str, conn = None) -> dict | None:
+def get_status_setting_by_name(name: str, status_type: str, conn = None) -> dict | None:
+    """
+    Looks up a status by its name and type.
+
+    The second parameter used to be called ``type``, which shadowed the builtin
+    inside the function. The error handler then called ``type(original_name_param)``
+    on a string and raised ``TypeError: 'str' object is not callable``, replacing
+    the real error (typically "no such table: status_settings" on an unmigrated
+    database) with a misleading one. It is now ``status_type``, and the handler
+    uses ``builtins.type`` explicitly so it can never be shadowed again.
+    """
+    import builtins
+
     conn_is_external = conn is not None
     if not conn_is_external:
         conn = get_db_connection() # This should provide an SA Session if configured
 
     original_name_param = name
-    if isinstance(name, dict) and type == 'Client':
+    if isinstance(name, dict) and status_type == 'Client':
         logging.warning(
             f"WARNING: get_status_setting_by_name called with a dictionary for 'name' when type is 'Client'. "
             f"Attempting to recover using name.get('status'). problematic_dict: {name}"
@@ -43,14 +55,14 @@ def get_status_setting_by_name(name: str, type: str, conn = None) -> dict | None
         # Check if the connection is a raw sqlite3 connection
         if hasattr(conn, 'execute') and not hasattr(conn, 'begin'):
             # It's a raw connection, so convert TextClause to string
-            result = conn.execute(str(sql_query), {"name": name, "type": type})
+            result = conn.execute(str(sql_query), {"name": name, "type": status_type})
         else:
             # It's a SQLAlchemy connection, which can handle TextClause directly
-            result = conn.execute(sql_query, {"name": name, "type": type})
+            result = conn.execute(sql_query, {"name": name, "type": status_type})
         row = result.fetchone()
         return _convert_to_dict(row) if row else None
     except Exception as e: # Changed to general Exception
-        logging.error(f"Error getting status setting by name '{name}' (original_param_type: {type(original_name_param).__name__}) and type '{type}': {e}", exc_info=True)
+        logging.error(f"Error getting status setting by name '{name}' (original_param_type: {builtins.type(original_name_param).__name__}) and type '{status_type}': {e}", exc_info=True)
         return None
     finally:
         if not conn_is_external and conn:

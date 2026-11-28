@@ -12,9 +12,21 @@ from app.db.cruds.recruitment import (
     recruitment_steps_crud,
     recruitment_candidate_progress_crud
 )
+from app.security.access import require_module_read, require_module_write
 
-# Main router for the entire recruitment module
-router = APIRouter(prefix="/recruitment", tags=["Recruitment - Main"])
+# Main router for the entire recruitment module.
+#
+# The read gate is declared here, on the parent router: FastAPI merges a parent
+# router's dependencies into every sub-router included below, so all five
+# recruitment sub-modules (job openings, candidates, interviews, steps,
+# candidate progress) are covered at once. The write gate is declared route by
+# route, because a hiring decision is not an atelier operation: only
+# administrators may create, modify or delete recruitment records.
+router = APIRouter(
+    prefix="/recruitment",
+    tags=["Recruitment - Main"],
+    dependencies=[Depends(require_module_read("recruitment"))],
+)
 
 # --- Pydantic Models for Job Openings ---
 
@@ -48,7 +60,8 @@ class JobOpeningResponse(JobOpeningBase):
 # --- API Router for Job Openings ---
 router_job_openings = APIRouter(tags=["Recruitment - Job Openings"])
 
-@router_job_openings.post("/", response_model=JobOpeningResponse, status_code=201)
+@router_job_openings.post("/", response_model=JobOpeningResponse, status_code=201,
+                          dependencies=[Depends(require_module_write("recruitment"))])
 async def create_job_opening(job_opening: JobOpeningCreate = Body(...)):
     """
     Create a new job opening.
@@ -95,7 +108,8 @@ async def list_job_openings(
     job_openings = recruitment_job_openings_crud.get_all_job_openings(filters=filters, limit=limit, offset=offset)
     return job_openings
 
-@router_job_openings.put("/{job_opening_id}", response_model=JobOpeningResponse)
+@router_job_openings.put("/{job_opening_id}", response_model=JobOpeningResponse,
+                          dependencies=[Depends(require_module_write("recruitment"))])
 async def update_job_opening_details(job_opening_id: str, job_opening_update: JobOpeningUpdate = Body(...)):
     """
     Update an existing job opening.
@@ -117,7 +131,8 @@ async def update_job_opening_details(job_opening_id: str, job_opening_update: Jo
          raise HTTPException(status_code=404, detail="Job opening updated but failed to retrieve.") # Should not happen if update was successful
     return updated_job_opening
 
-@router_job_openings.delete("/{job_opening_id}", status_code=204)
+@router_job_openings.delete("/{job_opening_id}", status_code=204,
+                           dependencies=[Depends(require_module_write("recruitment"))])
 async def delete_single_job_opening(job_opening_id: str):
     """
     Delete a specific job opening by its ID.
@@ -176,7 +191,8 @@ class CandidateResponse(CandidateBase):
 # --- API Router for Candidates ---
 router_candidates = APIRouter(tags=["Recruitment - Candidates"])
 
-@router_candidates.post("/", response_model=CandidateResponse, status_code=201)
+@router_candidates.post("/", response_model=CandidateResponse, status_code=201,
+                        dependencies=[Depends(require_module_write("recruitment"))])
 async def create_candidate_profile(candidate: CandidateCreate = Body(...)):
     """
     Create a new candidate profile.
@@ -247,7 +263,8 @@ async def list_candidates_for_job_opening(
     candidates = recruitment_candidates_crud.get_candidates_by_job_opening(job_opening_id=job_opening_id, limit=limit, offset=offset)
     return candidates
 
-@router_candidates.put("/{candidate_id}", response_model=CandidateResponse)
+@router_candidates.put("/{candidate_id}", response_model=CandidateResponse,
+                        dependencies=[Depends(require_module_write("recruitment"))])
 async def update_candidate_profile(candidate_id: str, candidate_update: CandidateUpdate = Body(...)):
     """
     Update an existing candidate's profile.
@@ -276,7 +293,8 @@ async def update_candidate_profile(candidate_id: str, candidate_update: Candidat
         raise HTTPException(status_code=500, detail="Candidate updated but failed to retrieve.")
     return updated_candidate
 
-@router_candidates.delete("/{candidate_id}", status_code=204)
+@router_candidates.delete("/{candidate_id}", status_code=204,
+                         dependencies=[Depends(require_module_write("recruitment"))])
 async def delete_candidate_profile(candidate_id: str):
     """
     Delete a specific candidate by their ID.
@@ -335,7 +353,8 @@ class InterviewResponse(InterviewBase):
 # --- API Router for Interviews ---
 router_interviews = APIRouter(tags=["Recruitment - Interviews"])
 
-@router_interviews.post("/", response_model=InterviewResponse, status_code=201)
+@router_interviews.post("/", response_model=InterviewResponse, status_code=201,
+                        dependencies=[Depends(require_module_write("recruitment"))])
 async def schedule_interview(interview: InterviewCreate = Body(...)):
     """
     Schedule a new interview.
@@ -414,7 +433,8 @@ async def list_all_interviews(
     return filtered_interviews[offset : offset + limit] if not (candidate_id or job_opening_id) else filtered_interviews
 
 
-@router_interviews.put("/{interview_id}", response_model=InterviewResponse)
+@router_interviews.put("/{interview_id}", response_model=InterviewResponse,
+                        dependencies=[Depends(require_module_write("recruitment"))])
 async def update_interview_details(interview_id: str, interview_update: InterviewUpdate = Body(...)):
     """
     Update an existing interview's details (e.g., feedback, status, time).
@@ -441,7 +461,8 @@ async def update_interview_details(interview_id: str, interview_update: Intervie
         raise HTTPException(status_code=500, detail="Interview updated but failed to retrieve.")
     return updated_interview
 
-@router_interviews.delete("/{interview_id}", status_code=204)
+@router_interviews.delete("/{interview_id}", status_code=204,
+                         dependencies=[Depends(require_module_write("recruitment"))])
 async def delete_scheduled_interview(interview_id: str):
     """
     Delete a specific interview by its ID.
@@ -485,7 +506,8 @@ class RecruitmentStepResponse(RecruitmentStepBase):
 # --- API Router for Recruitment Steps (associated with Job Openings) ---
 router_recruitment_steps = APIRouter(tags=["Recruitment - Recruitment Steps"])
 
-@router_recruitment_steps.post("/job-openings/{job_opening_id}/steps", response_model=RecruitmentStepResponse, status_code=201)
+@router_recruitment_steps.post("/job-openings/{job_opening_id}/steps", response_model=RecruitmentStepResponse, status_code=201,
+                               dependencies=[Depends(require_module_write("recruitment"))])
 async def add_step_to_job_opening(job_opening_id: str, step: RecruitmentStepBase = Body(...)):
     """
     Add a recruitment step to a specific job opening.
@@ -526,7 +548,8 @@ async def get_single_recruitment_step(recruitment_step_id: str):
         raise HTTPException(status_code=404, detail="Recruitment step not found.")
     return step
 
-@router_recruitment_steps.put("/steps/{recruitment_step_id}", response_model=RecruitmentStepResponse)
+@router_recruitment_steps.put("/steps/{recruitment_step_id}", response_model=RecruitmentStepResponse,
+                               dependencies=[Depends(require_module_write("recruitment"))])
 async def update_single_recruitment_step(recruitment_step_id: str, step_update: RecruitmentStepUpdate = Body(...)):
     """
     Update a specific recruitment step.
@@ -548,7 +571,8 @@ async def update_single_recruitment_step(recruitment_step_id: str, step_update: 
         raise HTTPException(status_code=500, detail="Step updated but failed to retrieve.")
     return updated_step
 
-@router_recruitment_steps.delete("/steps/{recruitment_step_id}", status_code=204)
+@router_recruitment_steps.delete("/steps/{recruitment_step_id}", status_code=204,
+                                  dependencies=[Depends(require_module_write("recruitment"))])
 async def delete_single_recruitment_step(recruitment_step_id: str):
     """
     Delete a specific recruitment step.
@@ -599,7 +623,8 @@ class CandidateProgressResponse(CandidateProgressBase):
 # --- API Router for Candidate Progress ---
 router_candidate_progress = APIRouter(tags=["Recruitment - Candidate Progress"])
 
-@router_candidate_progress.post("/progress", response_model=CandidateProgressResponse, status_code=201)
+@router_candidate_progress.post("/progress", response_model=CandidateProgressResponse, status_code=201,
+                                dependencies=[Depends(require_module_write("recruitment"))])
 async def add_or_update_candidate_progress_entry(progress: CandidateProgressCreate = Body(...)):
     """
     Add or update a candidate's progress at a specific recruitment step.
@@ -659,7 +684,8 @@ async def get_specific_candidate_progress(candidate_id: str, recruitment_step_id
         raise HTTPException(status_code=404, detail="Candidate progress not found for this step.")
     return progress
 
-@router_candidate_progress.put("/progress/{candidate_progress_id}", response_model=CandidateProgressResponse)
+@router_candidate_progress.put("/progress/{candidate_progress_id}", response_model=CandidateProgressResponse,
+                                dependencies=[Depends(require_module_write("recruitment"))])
 async def update_specific_candidate_progress_entry(candidate_progress_id: str, progress_update: CandidateProgressUpdate = Body(...)):
     """
     Update a specific candidate progress entry by its unique ID.
@@ -681,7 +707,8 @@ async def update_specific_candidate_progress_entry(candidate_progress_id: str, p
         raise HTTPException(status_code=500, detail="Progress updated but failed to retrieve.")
     return updated_progress
 
-@router_candidate_progress.delete("/progress/{candidate_progress_id}", status_code=204)
+@router_candidate_progress.delete("/progress/{candidate_progress_id}", status_code=204,
+                                   dependencies=[Depends(require_module_write("recruitment"))])
 async def delete_specific_candidate_progress_entry(candidate_progress_id: str):
     """
     Delete a specific candidate progress entry by its ID.

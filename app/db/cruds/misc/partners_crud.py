@@ -30,6 +30,16 @@ def add_partner_category(category_data_or_name: str | dict, description: str = N
         logger.error("Category name is required for add_partner_category.")
         return None
 
+    # `partner_categories.category_name` has no UNIQUE constraint in the schema,
+    # so the INSERT below never raised IntegrityError and the "already exists"
+    # branch was dead code: calling this twice created two categories with the
+    # same name. The existence check is therefore done explicitly, which is what
+    # the callers (and the partner dialog) already assume.
+    existing_category = get_partner_category_by_name(name, conn=conn)
+    if existing_category:
+        logger.info(f"Partner category '{name}' already exists, reusing it.")
+        return existing_category['partner_category_id']
+
     # Use category_data_or_name directly if it's a dict for other potential fields (none currently)
     created_at = datetime.utcnow().isoformat()
     updated_at = created_at
@@ -180,7 +190,17 @@ def add_partner(partner_data: dict, conn: sqlite3.Connection = None) -> str | No
 @_manage_conn
 def get_partner_by_id(partner_id: str, conn: sqlite3.Connection = None) -> dict | None:
     cursor = conn.cursor()
-    cursor.execute("SELECT * FROM partners WHERE partner_id = ?", (partner_id,))
+    # The category name is joined in, like ``get_all_partners`` does: without it
+    # a partner read by id came back with ``partner_category_name = None`` while
+    # the same partner in a listing carried its category, so the two views of one
+    # row disagreed.
+    cursor.execute(
+        "SELECT p.*, pc.category_name as partner_category_name "
+        "FROM partners p LEFT JOIN partner_categories pc "
+        "ON p.partner_category_id = pc.partner_category_id "
+        "WHERE p.partner_id = ?",
+        (partner_id,),
+    )
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -192,12 +212,16 @@ def get_partner_by_email(email: str, conn: sqlite3.Connection = None) -> dict | 
     row = cursor.fetchone()
     return dict(row) if row else None
 
-@_manage_conn
-def get_all_partners(filters: dict = None, conn: sqlite3.Connection = None) -> list[dict]:
-    cursor = conn.cursor()
-    sql = "SELECT p.*, pc.category_name as partner_category_name FROM partners p LEFT JOIN partner_categories pc ON p.partner_category_id = pc.partner_category_id"
-    query_params = []
+def _build_partner_where(filters: dict = None) -> tuple[str, list]:
+    """
+    Builds the ``WHERE`` clause shared by the listing and the count.
+
+    Keeping one builder for both is what makes ``total`` trustworthy: the count
+    and the page can never drift apart because they are built from the same
+    predicate.
+    """
     conditions = []
+    query_params = []
 
     if filters:
         if filters.get('name'):
@@ -212,14 +236,54 @@ def get_all_partners(filters: dict = None, conn: sqlite3.Connection = None) -> l
         if filters.get('email'):
             conditions.append("p.email LIKE ?") # Changed to LIKE for partial match
             query_params.append(f"%{filters['email']}%")
-        # Add other filters as needed
+        if filters.get('partner_type'):
+            conditions.append("p.partner_type = ?")
+            query_params.append(filters['partner_type'])
 
-        if conditions:
-            sql += " WHERE " + " AND ".join(conditions)
+    where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+    return where, query_params
 
-    sql += " ORDER BY p.partner_name"
+
+@_manage_conn
+def get_all_partners(filters: dict = None, conn: sqlite3.Connection = None) -> list[dict]:
+    cursor = conn.cursor()
+    sql = "SELECT p.*, pc.category_name as partner_category_name FROM partners p LEFT JOIN partner_categories pc ON p.partner_category_id = pc.partner_category_id"
+    where, query_params = _build_partner_where(filters)
+    sql += where + " ORDER BY p.partner_name"
     cursor.execute(sql, tuple(query_params))
     return [dict(row) for row in cursor.fetchall()]
+
+
+@_manage_conn
+def list_partners_paginated(filters: dict = None, limit: int = 100, offset: int = 0,
+                            conn: sqlite3.Connection = None) -> list[dict]:
+    """
+    One page of partners, with the filters and the pagination applied in SQL.
+
+    ``get_all_partners`` loads the whole table; the API needs a real page plus a
+    total, so the ``LIMIT``/``OFFSET`` are pushed down to the database.
+    """
+    cursor = conn.cursor()
+    sql = ("SELECT p.*, pc.category_name as partner_category_name "
+           "FROM partners p LEFT JOIN partner_categories pc "
+           "ON p.partner_category_id = pc.partner_category_id")
+    where, query_params = _build_partner_where(filters)
+    sql += where + " ORDER BY p.partner_name LIMIT ? OFFSET ?"
+    query_params.extend([limit, offset])
+    cursor.execute(sql, tuple(query_params))
+    return [dict(row) for row in cursor.fetchall()]
+
+
+@_manage_conn
+def count_partners(filters: dict = None, conn: sqlite3.Connection = None) -> int:
+    """Number of partners matching ``filters``, before pagination."""
+    cursor = conn.cursor()
+    sql = "SELECT COUNT(*) FROM partners p"
+    where, query_params = _build_partner_where(filters)
+    sql += where
+    cursor.execute(sql, tuple(query_params))
+    row = cursor.fetchone()
+    return int(row[0]) if row else 0
 
 @_manage_conn
 def update_partner(partner_id: str, partner_data: dict, conn: sqlite3.Connection = None) -> bool:
@@ -448,7 +512,9 @@ def delete_partner_contact(partner_contact_id: int, conn: sqlite3.Connection = N
         cursor.execute("DELETE FROM partner_contacts WHERE partner_contact_id = ?", (partner_contact_id,))
         return cursor.rowcount > 0
     except sqlite3.Error as e:
-        logger.error(f"Database error deleting partner contact {contact_id}: {e}")
+        # `contact_id` was undefined here, so the error handler itself raised
+        # NameError and masked the real database error.
+        logger.error(f"Database error deleting partner contact {partner_contact_id}: {e}")
         return False
 
 @_manage_conn
@@ -474,12 +540,19 @@ def delete_contacts_for_partner(partner_id: str, conn: sqlite3.Connection = None
 @_manage_conn
 def link_partner_to_category(partner_id: str, category_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
-    sql = "INSERT OR IGNORE INTO partner_category_link (partner_id, category_id) VALUES (?, ?)"
+    # The link table's column is `partner_category_id`, not `category_id`.
+    # The old SQL named a column that does not exist, so every call raised
+    # `no such column: category_id` and returned False: linking a partner to a
+    # category never worked.
+    sql = "INSERT OR IGNORE INTO partner_category_link (partner_id, partner_category_id) VALUES (?, ?)"
     try:
         cursor.execute(sql, (partner_id, category_id))
         # INSERT OR IGNORE won't increment rowcount if it's ignored.
         # We can check if the link exists after to confirm success.
-        cursor.execute("SELECT 1 FROM partner_category_link WHERE partner_id = ? AND category_id = ?", (partner_id, category_id))
+        cursor.execute(
+            "SELECT 1 FROM partner_category_link WHERE partner_id = ? AND partner_category_id = ?",
+            (partner_id, category_id),
+        )
         return cursor.fetchone() is not None
     except sqlite3.Error as e:
         logger.error(f"Database error linking partner {partner_id} to category {category_id}: {e}")
@@ -488,7 +561,7 @@ def link_partner_to_category(partner_id: str, category_id: int, conn: sqlite3.Co
 @_manage_conn
 def unlink_partner_from_category(partner_id: str, category_id: int, conn: sqlite3.Connection = None) -> bool:
     cursor = conn.cursor()
-    sql = "DELETE FROM partner_category_link WHERE partner_id = ? AND category_id = ?"
+    sql = "DELETE FROM partner_category_link WHERE partner_id = ? AND partner_category_id = ?"
     try:
         cursor.execute(sql, (partner_id, category_id))
         return cursor.rowcount > 0
@@ -617,6 +690,8 @@ __all__ = [
     "get_partner_by_id",
     "get_partner_by_email",
     "get_all_partners",
+    "list_partners_paginated",
+    "count_partners",
     "update_partner",
     "delete_partner",
     "get_partners_by_category_id", # Alias for get_all_partners with filter

@@ -16,6 +16,7 @@ from app.db.cruds.misc import asset_media_links_crud
 # from ..db.cruds.media_items_crud import media_items_crud # Assuming this might exist for validating media_item_id
 from .models import UserInDB # Corrected import
 from .auth import get_current_active_user
+from app.security.access import require_module_read, require_module_write
 from app.media_manager import operations as media_manager_operations # Assumed import
 from fastapi import UploadFile, File, Form
 
@@ -57,6 +58,17 @@ class CompanyAsset(CompanyAssetBase):
     created_at: datetime
     updated_at: datetime
     is_deleted: bool = False # Default to False for active records, reflects DB state if fetched with include_deleted
+
+
+class CompanyAssetPage(BaseModel):
+    """One page of company assets, with the total of matching rows."""
+
+    assets: List[CompanyAsset]
+    total: int
+    count: int
+    skip: int
+    limit: int
+    has_more: bool
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -135,7 +147,8 @@ class AssetMediaUpload(BaseModel):
 
 # --- Asset Endpoints ---
 
-@router.post("/", response_model=CompanyAsset, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=CompanyAsset, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("assets"))])
 async def create_company_asset(
     asset_in: CompanyAssetCreate,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -174,7 +187,8 @@ async def create_company_asset(
     return CompanyAsset.model_validate(created_asset_db)
 
 
-@router.get("/", response_model=List[CompanyAsset])
+@router.get("/", response_model=CompanyAssetPage,
+            dependencies=[Depends(require_module_read("assets"))])
 async def list_company_assets(
     asset_type: Optional[str] = None,
     current_status: Optional[str] = None,
@@ -192,6 +206,11 @@ async def list_company_assets(
     - `limit`: Maximum number of assets to return.
     - `offset`: Number of assets to skip.
     - `include_deleted`: Whether to include soft-deleted assets.
+
+    The response carries ``total`` (every matching row, before pagination) and
+    ``has_more``, so a client can build a real pager. The filters and the
+    pagination are applied in SQL, and the count uses the same predicate as the
+    page, so the two can never disagree.
     """
     filters = {}
     if asset_type:
@@ -202,12 +221,23 @@ async def list_company_assets(
         filters["serial_number"] = serial_number
 
     assets_db = company_assets_crud.get_assets(
-        filters=filters, limit=limit, offset=offset, include_deleted=include_deleted
+        filters=filters or None, limit=limit, offset=offset, include_deleted=include_deleted
     )
-    return [CompanyAsset.model_validate(asset) for asset in assets_db]
+    total = company_assets_crud.count_assets(
+        filters=filters or None, include_deleted=include_deleted
+    )
+    return {
+        "assets": [CompanyAsset.model_validate(asset) for asset in assets_db],
+        "total": total,
+        "count": len(assets_db),
+        "skip": offset,
+        "limit": limit,
+        "has_more": offset + len(assets_db) < total,
+    }
 
 
-@router.get("/{asset_id}", response_model=CompanyAsset)
+@router.get("/{asset_id}", response_model=CompanyAsset,
+            dependencies=[Depends(require_module_read("assets"))])
 async def get_company_asset(
     asset_id: str,
     include_deleted: bool = False,
@@ -224,7 +254,8 @@ async def get_company_asset(
     return CompanyAsset.model_validate(asset_db)
 
 
-@router.put("/{asset_id}", response_model=CompanyAsset)
+@router.put("/{asset_id}", response_model=CompanyAsset,
+            dependencies=[Depends(require_module_write("assets"))])
 async def update_company_asset(
     asset_id: str,
     asset_in: CompanyAssetUpdate,
@@ -271,7 +302,8 @@ async def update_company_asset(
     return CompanyAsset.model_validate(updated_asset_db)
 
 
-@router.delete("/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{asset_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("assets"))])
 async def soft_delete_company_asset(
     asset_id: str,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -297,7 +329,8 @@ async def soft_delete_company_asset(
 
 # --- Asset Assignment Endpoints ---
 
-@router.post("/assignments/", response_model=AssetAssignment, status_code=status.HTTP_201_CREATED)
+@router.post("/assignments/", response_model=AssetAssignment, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("assets"))])
 async def create_asset_assignment(
     assignment_in: AssetAssignmentCreate,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -343,7 +376,8 @@ async def create_asset_assignment(
     return AssetAssignment.model_validate(created_assignment_db)
 
 
-@router.get("/assignments/{assignment_id}", response_model=AssetAssignment)
+@router.get("/assignments/{assignment_id}", response_model=AssetAssignment,
+            dependencies=[Depends(require_module_read("assets"))])
 async def get_asset_assignment_by_id(
     assignment_id: str,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -358,7 +392,8 @@ async def get_asset_assignment_by_id(
     return AssetAssignment.model_validate(assignment_db)
 
 
-@router.get("/assets/{asset_id}/assignments", response_model=List[AssetAssignment])
+@router.get("/assets/{asset_id}/assignments", response_model=List[AssetAssignment],
+            dependencies=[Depends(require_module_read("assets"))])
 async def list_assignments_for_an_asset(
     asset_id: str,
     assignment_status: Optional[str] = None,
@@ -391,7 +426,8 @@ async def list_assignments_for_an_asset(
     return [AssetAssignment.model_validate(assign) for assign in paginated_assignments]
 
 
-@router.get("/personnel/{personnel_id}/assignments", response_model=List[AssetAssignment])
+@router.get("/personnel/{personnel_id}/assignments", response_model=List[AssetAssignment],
+            dependencies=[Depends(require_module_read("assets"))])
 async def list_assignments_for_a_personnel(
     personnel_id: int,
     assignment_status: Optional[str] = None,
@@ -422,7 +458,8 @@ async def list_assignments_for_a_personnel(
     return [AssetAssignment.model_validate(assign) for assign in paginated_assignments]
 
 
-@router.put("/assignments/{assignment_id}", response_model=AssetAssignment)
+@router.put("/assignments/{assignment_id}", response_model=AssetAssignment,
+            dependencies=[Depends(require_module_write("assets"))])
 async def update_asset_assignment(
     assignment_id: str,
     assignment_in: AssetAssignmentUpdate,
@@ -456,7 +493,8 @@ async def update_asset_assignment(
     return AssetAssignment.model_validate(updated_assignment_db)
 
 
-@router.get("/assignments/", response_model=List[AssetAssignment])
+@router.get("/assignments/", response_model=List[AssetAssignment],
+            dependencies=[Depends(require_module_read("assets"))])
 async def list_all_assignments(
     asset_id: Optional[str] = None,
     personnel_id: Optional[int] = None,
@@ -490,7 +528,8 @@ async def list_all_assignments(
 
 # --- Asset Media Link Endpoints ---
 
-@router.post("/assets/{asset_id}/media/link", response_model=AssetMediaLink, status_code=status.HTTP_201_CREATED)
+@router.post("/assets/{asset_id}/media/link", response_model=AssetMediaLink, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("assets"))])
 async def link_media_item_to_asset(
     asset_id: str,
     link_in: AssetMediaLinkCreate, # Contains media_item_id, alt_text, display_order
@@ -581,7 +620,8 @@ async def link_media_item_to_asset(
     return AssetMediaLink.model_validate(newly_created_link_db) # May not have all fields like media_title
 
 
-@router.post("/assets/{asset_id}/media/upload", response_model=AssetMediaLink, status_code=status.HTTP_201_CREATED)
+@router.post("/assets/{asset_id}/media/upload", response_model=AssetMediaLink, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("assets"))])
 async def upload_new_media_and_link_to_asset(
     asset_id: str,
     file: UploadFile = File(...),
@@ -681,7 +721,8 @@ async def upload_new_media_and_link_to_asset(
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Media uploaded and linked, but link details could not be fully retrieved.")
 
 
-@router.get("/assets/{asset_id}/media", response_model=List[AssetMediaLink])
+@router.get("/assets/{asset_id}/media", response_model=List[AssetMediaLink],
+            dependencies=[Depends(require_module_read("assets"))])
 async def list_media_for_asset(
     asset_id: str,
     current_user: UserInDB = Depends(get_current_active_user)
@@ -699,7 +740,8 @@ async def list_media_for_asset(
     return [AssetMediaLink.model_validate(lm) for lm in linked_media]
 
 
-@router.delete("/assets/{asset_id}/media/{media_item_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/assets/{asset_id}/media/{media_item_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("assets"))])
 async def unlink_media_item_from_asset(
     asset_id: str,
     media_item_id: str,
@@ -728,7 +770,8 @@ async def unlink_media_item_from_asset(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.put("/assets/{asset_id}/media/order", response_model=List[AssetMediaLink])
+@router.put("/assets/{asset_id}/media/order", response_model=List[AssetMediaLink],
+            dependencies=[Depends(require_module_write("assets"))])
 async def update_asset_media_display_order(
     asset_id: str,
     ordered_media_item_ids: List[str], # List of media_item_ids in the new desired order

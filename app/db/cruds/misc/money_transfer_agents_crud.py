@@ -15,7 +15,7 @@ class MoneyTransferAgentsCRUD(GenericCRUD):
     Manages CRUD operations for MoneyTransferAgents.
     """
     def __init__(self):
-        super().__init__(table_name="MoneyTransferAgents", primary_key="agent_id")
+        super().__init__(table_name="money_transfer_agents", primary_key="agent_id")
 
     @_manage_conn
     def add_money_transfer_agent(self, data: Dict[str, Any], conn: sqlite3.Connection = None) -> Dict[str, Any]:

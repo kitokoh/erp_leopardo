@@ -8,6 +8,14 @@ logger = logging.getLogger(__name__)
 
 @_manage_conn
 def add_transporter(data: dict, conn: sqlite3.Connection = None) -> str | None:
+    # ``transporters.name`` is nullable in the schema, so without this check a
+    # transporter with no name was accepted and then unidentifiable in every
+    # listing. The API layer validates it too; the CRUD is also called from the
+    # desktop dialogs, which do not.
+    if not (data.get("name") or "").strip():
+        logger.error("add_transporter: a transporter name is required.")
+        return None
+
     cursor = conn.cursor()
     new_transporter_id = str(uuid.uuid4())
     now = datetime.utcnow().isoformat()

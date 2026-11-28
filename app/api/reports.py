@@ -137,12 +137,19 @@ class ReportConfigurationMinimal(ReportConfigurationBase): # For list responses
 # --- Report Configuration API Endpoints ---
 
 from ..db.cruds.report_configurations_crud import report_configurations_crud
-from ..models.user_models import User as UserModelFromApi # Ensure consistency with other API files
+# The module used to import ``User`` from ``..models.user_models``, a module that
+# does not exist (``app/models/user_models.py`` was never created). The import
+# raised ModuleNotFoundError, so ``app.api.reports`` could not be imported and
+# the whole reports router was absent from the API. The user model the rest of
+# the API uses is ``UserInDB`` in ``app.api.models``.
+from .models import UserInDB as UserModelFromApi
 from .auth import get_current_active_user
-from fastapi import HTTPException, status, Response
+from app.security.access import require_module_read, require_module_write
+from fastapi import HTTPException, status, Response, Depends
 import sqlite3 # For catching specific DB errors like IntegrityError
 
-@router.post("/configurations/", response_model=ReportConfiguration, status_code=status.HTTP_201_CREATED)
+@router.post("/configurations/", response_model=ReportConfiguration, status_code=status.HTTP_201_CREATED,
+             dependencies=[Depends(require_module_write("reports"))])
 async def create_report_configuration(
     report_in: ReportConfigurationCreate,
     current_user: UserModelFromApi = Depends(get_current_active_user)
@@ -186,7 +193,8 @@ async def create_report_configuration(
     return ReportConfiguration.model_validate(created_config)
 
 
-@router.get("/configurations/", response_model=List[ReportConfigurationMinimal])
+@router.get("/configurations/", response_model=List[ReportConfigurationMinimal],
+            dependencies=[Depends(require_module_read("reports"))])
 async def list_report_configurations(
     include_system_reports: bool = True,
     current_user: UserModelFromApi = Depends(get_current_active_user)
@@ -208,7 +216,8 @@ async def list_report_configurations(
     return [ReportConfigurationMinimal.model_validate(config) for config in configs_db]
 
 
-@router.get("/configurations/{config_id}", response_model=ReportConfiguration)
+@router.get("/configurations/{config_id}", response_model=ReportConfiguration,
+            dependencies=[Depends(require_module_read("reports"))])
 async def get_report_configuration(
     config_id: str,
     current_user: UserModelFromApi = Depends(get_current_active_user)
@@ -237,7 +246,8 @@ async def get_report_configuration(
     return ReportConfiguration.model_validate(config_db)
 
 
-@router.put("/configurations/{config_id}", response_model=ReportConfiguration)
+@router.put("/configurations/{config_id}", response_model=ReportConfiguration,
+            dependencies=[Depends(require_module_write("reports"))])
 async def update_report_configuration(
     config_id: str,
     report_update_in: ReportConfigurationUpdate,
@@ -293,7 +303,8 @@ async def update_report_configuration(
     return ReportConfiguration.model_validate(updated_config)
 
 
-@router.delete("/configurations/{config_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/configurations/{config_id}", status_code=status.HTTP_204_NO_CONTENT,
+               dependencies=[Depends(require_module_write("reports"))])
 async def delete_report_configuration(
     config_id: str,
     current_user: UserModelFromApi = Depends(get_current_active_user)
@@ -332,7 +343,7 @@ if __name__ == "__main__": # pragma: no cover
 
 # --- Report Execution Models & Endpoint ---
 
-from ..db.database_manager import get_db_connection # For direct DB access in report execution
+from ..db.connection import get_db_connection # For direct DB access in report execution
 
 class ReportResults(BaseModel):
     report_config: ReportConfiguration
@@ -353,7 +364,8 @@ ALLOWED_TARGET_ENTITIES_MAP = {
 }
 
 
-@router.get("/configurations/{config_id}/execute", response_model=ReportResults)
+@router.get("/configurations/{config_id}/execute", response_model=ReportResults,
+            dependencies=[Depends(require_module_read("reports"))])
 async def execute_report_configuration(
     config_id: str,
     limit: Optional[int] = 100,
@@ -595,5 +607,3 @@ if __name__ == "__main__": # pragma: no cover
     print(f"Config Minimal valid: {config_minimal.report_name}")
 
     print("\nAll basic model validations in reports.py seem OK.")
-
-```
