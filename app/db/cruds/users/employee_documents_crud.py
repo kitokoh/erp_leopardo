@@ -1,4 +1,5 @@
 from typing import Optional, List
+import uuid
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -71,6 +72,13 @@ def create_employee_document(
 ) -> EmployeeDocument:
 
     db_employee_doc = EmployeeDocument(
+        # ``employee_documents.id`` is a String primary key with no server-side
+        # default (see the initial migration: ``nullable=False``, no default).
+        # The CRUD never set it, so every INSERT failed with
+        # ``NOT NULL constraint failed: employee_documents.id`` — uploading an
+        # employee document was impossible. The id is generated here, the same
+        # way ``users_crud`` generates ``user_id``.
+        id=str(uuid.uuid4()),
         **doc_metadata.model_dump(), # employee_id, document_category_id, description
         file_name=file_name,
         file_path_or_key=file_path_or_key,

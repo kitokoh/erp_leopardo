@@ -45,39 +45,16 @@ def create_dummy_employee(db: Session, suffix: str = "") -> Employee:
 # Helper to create a dummy user (for approved_by_id etc.)
 # This assumes a simple UserCreate model and users_crud exists
 def create_dummy_user(db: Session, suffix: str = "") -> User:
-    # This is a placeholder. You'll need a UserCreate Pydantic model
-    # and a users_crud.create_user function.
-    # For now, creating User directly if users_crud is not fully available.
-    # Assuming User model has these fields and users_crud.create_user exists.
-    # If not, this part needs to be adapted to your User creation logic.
-    try:
-        # Attempt to use a hypothetical UserCreate model and users_crud
-        from api.models import UserCreate # Assuming it exists
-        user_data = UserCreate(
-            username=f"testuser{suffix}",
-            email=f"user{suffix}@example.com",
-            password_hash="hashedpassword", # In real tests, use a fixed hash or mock hashing
-            salt="salt",
-            role="testing_role"
-        )
-        # This is a placeholder for user creation.
-        # return users_crud.create_user(db=db, user=user_data) # Ideal
-        # Fallback if users_crud or UserCreate isn't set up for this test file:
-        db_user = User(
-            id=f"user-uuid-{suffix}" if suffix else "user-uuid", # Ensure User.id can be set like this or use default
-            username=f"testuser{suffix}", email=f"user{suffix}@example.com",
-            password_hash="hashedpassword", salt="salt", role="manager", is_active=True
-        )
-        db.add(db_user)
-        db.commit()
-        db.refresh(db_user)
-        return db_user
-    except ImportError: # Fallback if UserCreate is not found
-        db_user = User(id=f"user-uuid-{suffix}", username=f"testuser{suffix}", email=f"user{suffix}@example.com", password_hash="hashedpassword", salt="salt", role="manager", is_active=True)
-        db.add(db_user)
-        db.commit()
-        db.refresh(db_user)
-        return db_user
+    """Creates a user row on the real schema (``user_id`` / ``hashed_password``)."""
+    db_user = User(
+        user_id=f"user-uuid-{suffix}" if suffix else "user-uuid",
+        username=f"testuser{suffix}", email=f"user{suffix}@example.com",
+        hashed_password="hashedpassword", is_active=True
+    )
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+    return db_user
 
 
 # --- Test calculate_leave_duration ---
@@ -212,16 +189,16 @@ def test_update_leave_request_status_approve_and_cancel(db_session: Session):
 
     # 1. Approve the request
     updated_lr_approved = leave_crud.update_leave_request_status(
-        db_session, leave_request.id, LeaveRequestStatusEnum.APPROVED, approver.id, "Approved"
+        db_session, leave_request.id, LeaveRequestStatusEnum.APPROVED, approver.user_id, "Approved"
     )
     db_session.refresh(balance) # Refresh balance from DB
     assert updated_lr_approved.status == LeaveRequestStatusEnum.APPROVED
-    assert updated_lr_approved.approved_by_id == approver.id
+    assert updated_lr_approved.approved_by_id == approver.user_id
     assert balance.used_days == 2.0 # 0 + 2.0
 
     # 2. Cancel the approved request
     updated_lr_cancelled = leave_crud.update_leave_request_status(
-        db_session, leave_request.id, LeaveRequestStatusEnum.CANCELLED, approver.id, "Cancelled by user"
+        db_session, leave_request.id, LeaveRequestStatusEnum.CANCELLED, approver.user_id, "Cancelled by user"
     )
     db_session.refresh(balance)
     assert updated_lr_cancelled.status == LeaveRequestStatusEnum.CANCELLED
@@ -232,7 +209,7 @@ def test_update_leave_request_status_approve_and_cancel(db_session: Session):
     leave_request2 = leave_crud.create_leave_request(db_session, employee_id=emp.id, leave_request_data=lr_data2)
 
     updated_lr_rejected = leave_crud.update_leave_request_status(
-        db_session, leave_request2.id, LeaveRequestStatusEnum.REJECTED, approver.id, "Not approved"
+        db_session, leave_request2.id, LeaveRequestStatusEnum.REJECTED, approver.user_id, "Not approved"
     )
     db_session.refresh(balance)
     assert updated_lr_rejected.status == LeaveRequestStatusEnum.REJECTED
@@ -245,7 +222,7 @@ def test_update_leave_request_status_approve_and_cancel(db_session: Session):
     leave_request_no_bal = leave_crud.create_leave_request(db_session, employee_id=emp.id, leave_request_data=lr_data_no_bal)
 
     leave_crud.update_leave_request_status(
-        db_session, leave_request_no_bal.id, LeaveRequestStatusEnum.APPROVED, approver.id, "Approved, no balance"
+        db_session, leave_request_no_bal.id, LeaveRequestStatusEnum.APPROVED, approver.user_id, "Approved, no balance"
     )
     # No assertion on balance here, just that it doesn't error.
 
@@ -269,8 +246,8 @@ def test_get_leave_requests_by_status(db_session: Session):
     lr2 = leave_crud.create_leave_request(db_session, emp.id, LeaveRequestCreate(leave_type_id=lt.id, start_date=date(2023,5,1), end_date=date(2023,5,1),num_days=1))
     leave_crud.create_leave_request(db_session, emp.id, LeaveRequestCreate(leave_type_id=lt.id, start_date=date(2023,6,1), end_date=date(2023,6,1),num_days=1))
 
-    leave_crud.update_leave_request_status(db_session, lr1.id, LeaveRequestStatusEnum.APPROVED, approver.id)
-    leave_crud.update_leave_request_status(db_session, lr2.id, LeaveRequestStatusEnum.APPROVED, approver.id)
+    leave_crud.update_leave_request_status(db_session, lr1.id, LeaveRequestStatusEnum.APPROVED, approver.user_id)
+    leave_crud.update_leave_request_status(db_session, lr2.id, LeaveRequestStatusEnum.APPROVED, approver.user_id)
 
     approved_reqs = leave_crud.get_leave_requests_by_status(db_session, LeaveRequestStatusEnum.APPROVED)
     assert len(approved_reqs) == 2
@@ -305,7 +282,7 @@ def test_get_leave_requests_by_status(db_session: Session):
 # Final check on `create_dummy_user`: It has a try-except for UserCreate. This is fine.
 # `emp.id` is used for `employee_id`, which is typically a string UUID. `LeaveBalanceCreate` expects `employee_id: str`.
 # `create_dummy_employee` correctly returns an `Employee` object, so `emp.id` will be its string UUID.
-# `approver.id` is also a string UUID from `create_dummy_user`.
+# `approver.user_id` is also a string UUID from `create_dummy_user`.
 # `LeaveRequest.approved_by_id` is `String`. All seem consistent.
 # `AnniversaryReportItem` in `hr_reports_crud` requires `employee_id` to be `str`.
 # My `create_dummy_employee` returns `Employee` whose `id` is `str(uuid.uuid4())`.

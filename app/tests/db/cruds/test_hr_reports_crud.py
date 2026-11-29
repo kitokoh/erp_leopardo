@@ -49,14 +49,17 @@ def create_test_employee(db: Session, first_name: str, last_name: str, email_suf
     return emp
 
 def create_test_leave_type(db: Session, name: str) -> LeaveType:
-    from api.models import LeaveTypeCreate # Local import to avoid circularity if models are split
+    # ``api.models`` does not exist in this project (the package is ``app.api``),
+    # so the local import raised ModuleNotFoundError and every test that needed a
+    # leave type errored at setup. The Pydantic models live next to the ORM ones.
+    from app.models.db.leave.leave_type import LeaveTypeCreate
     lt_data = LeaveTypeCreate(name=name, default_days_entitled=10) # default_days not used by report
     return leave_crud.create_leave_type(db, leave_type_data=lt_data)
 
 def create_test_leave_request(db: Session, employee_id: str, leave_type_id: int,
                               start_date: date, end_date: date, num_days: float,
                               status: LeaveRequestStatusEnum) -> LeaveRequest:
-    from api.models import LeaveRequestCreate # Local import
+    from app.models.db.leave.leave_request import LeaveRequestCreate # Local import
     # Need a user to be the requester, or handle approved_by_id if relevant for status
     # For this CRUD, employee_id is what matters from LeaveRequestCreate.
     lr_data = LeaveRequestCreate(
@@ -74,15 +77,15 @@ def create_test_leave_request(db: Session, employee_id: str, leave_type_id: int,
         # For simplicity, assuming User table exists and 'system_approver' is a valid ID or can be None.
         # The current leave_crud.update_leave_request_status takes processed_by_user_id
         # We need a dummy user for this.
-        from api.models import User # Local import
-        dummy_approver = db.query(User).filter(User.id == "system_approver").first()
+        from app.models.db.users.user import User # Local import
+        dummy_approver = db.query(User).filter(User.user_id == "system_approver").first()
         if not dummy_approver:
-            dummy_approver = User(id="system_approver", username="sysapprover", email="sys@approver.com", role="system", password_hash="h", salt="s")
+            dummy_approver = User(user_id="system_approver", username="sysapprover", email="sys@approver.com", hashed_password="h")
             db.add(dummy_approver)
             db.commit()
             db.refresh(dummy_approver)
 
-        updated_lr = leave_crud.update_leave_request_status(db, created_lr.id, status, dummy_approver.id)
+        updated_lr = leave_crud.update_leave_request_status(db, created_lr.id, status, dummy_approver.user_id)
         if updated_lr: return updated_lr
         return created_lr # Should not happen if update is successful
     return created_lr
@@ -139,13 +142,25 @@ def test_get_department_headcounts_with_null_or_empty_department(db_session: Ses
 
 @pytest.fixture
 def mock_date_today(monkeypatch):
-    """Fixture to mock date.today() for deterministic anniversary tests."""
+    """
+    Freezes ``date.today()`` for the anniversary tests.
+
+    The previous version also did ``monkeypatch.setattr(date, 'today', ...)`` on
+    the real ``datetime.date``, which raises ``TypeError: cannot set 'today'
+    attribute of immutable type 'datetime.date'`` — the fixture itself failed, so
+    every test using it errored at setup.
+
+    Patching the module attribute is enough and is the correct target: the CRUD
+    does ``from datetime import date`` and then calls ``date.today()``, so it
+    resolves ``date`` in its own module namespace. ``MockDate`` subclasses
+    ``date``, so the CRUD's ``date(year, month, day)`` constructions keep working.
+    """
     class MockDate(date):
         @classmethod
         def today(cls):
-            return date(2024, 3, 10) # Fixed "today" for testing: March 10, 2024 (Sunday)
-    monkeypatch.setattr(date, 'today', MockDate.today)
-    monkeypatch.setattr(hr_reports_crud, 'date', MockDate) # Also patch where date is imported in CRUD module
+            return date(2024, 3, 10)  # Fixed "today": March 10, 2024 (Sunday)
+
+    monkeypatch.setattr(hr_reports_crud, 'date', MockDate)
 
 def test_get_upcoming_anniversaries_empty(db_session: Session, mock_date_today):
     result = hr_reports_crud.get_upcoming_anniversaries(db_session, days_ahead=30)
@@ -191,7 +206,11 @@ def test_get_upcoming_anniversaries_various_scenarios(db_session: Session, mock_
 
     result = hr_reports_crud.get_upcoming_anniversaries(db_session, days_ahead=days_ahead)
 
-    assert len(result) == 4 # emp_tmr, emp_almost_end, emp_at_end, emp_today, emp_mar15
+    # Five employees fall in the window: emp_tmr, emp_almost_end, emp_at_end,
+    # emp_today and emp_mar15. The assertion used to say 4 while the block below
+    # asserted 5 and the comment already read "Added this, so count should be 5"
+    # — the first number was simply never updated when emp_mar15 was added.
+    assert len(result) == 5
 
     result_emp_ids = {item.employee_id for item in result}
     assert emp_tmr.id in result_emp_ids

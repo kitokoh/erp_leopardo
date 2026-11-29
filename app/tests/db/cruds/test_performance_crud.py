@@ -52,13 +52,11 @@ def create_dummy_employee(db: Session, suffix: str = "") -> Employee:
 def create_dummy_user(db: Session, suffix: str = "") -> User:
     # Simplified user creation for testing FKs
     user = User(
-        id=f"user-uuid-{suffix}" if suffix else "user-uuid",
+        user_id=f"user-uuid-{suffix}" if suffix else "user-uuid",
         username=f"testuser{suffix}",
         email=f"user{suffix}@example.com",
-        password_hash="hashed_password", # Not used in these tests
-        salt="salt", # Not used
-        role="manager", # Example role
-        is_active=True
+        hashed_password="hashed_password",  # Not used in these tests
+        is_active=True,
     )
     db.add(user)
     db.commit()
@@ -89,21 +87,21 @@ def test_create_goal(db_session: Session):
     setter = create_dummy_user(db_session, "setter_g1")
 
     goal_data1 = GoalCreate(employee_id=emp.id, title="Achieve X", description="...")
-    created_goal1 = performance_crud.create_goal(db_session, goal_data=goal_data1, current_user_id=setter.id)
+    created_goal1 = performance_crud.create_goal(db_session, goal_data=goal_data1, current_user_id=setter.user_id)
     assert created_goal1.id is not None
     assert created_goal1.employee_id == emp.id
-    assert created_goal1.set_by_id == setter.id
+    assert created_goal1.set_by_id == setter.user_id
     assert created_goal1.title == "Achieve X"
     assert created_goal1.status == GoalStatusEnum.OPEN # Default
 
-    goal_data2 = GoalCreate(employee_id=emp.id, set_by_id=setter.id, title="Learn Y")
+    goal_data2 = GoalCreate(employee_id=emp.id, set_by_id=setter.user_id, title="Learn Y")
     created_goal2 = performance_crud.create_goal(db_session, goal_data=goal_data2) # current_user_id is optional if set_by_id in data
-    assert created_goal2.set_by_id == setter.id
+    assert created_goal2.set_by_id == setter.user_id
 
 def test_get_goal(db_session: Session):
     emp = create_dummy_employee(db_session, "g2")
     setter = create_dummy_user(db_session, "setter_g2")
-    created_g = create_dummy_goal(db_session, emp.id, setter.id, "g2_fetch")
+    created_g = create_dummy_goal(db_session, emp.id, setter.user_id, "g2_fetch")
 
     retrieved_g = performance_crud.get_goal(db_session, created_g.id)
     assert retrieved_g is not None
@@ -115,10 +113,10 @@ def test_get_goals_for_employee(db_session: Session):
     emp2 = create_dummy_employee(db_session, "g_emp2")
     setter = create_dummy_user(db_session, "setter_g_emp")
 
-    create_dummy_goal(db_session, emp1.id, setter.id, "g_emp1_a")
-    g1b = create_dummy_goal(db_session, emp1.id, setter.id, "g_emp1_b")
+    create_dummy_goal(db_session, emp1.id, setter.user_id, "g_emp1_a")
+    g1b = create_dummy_goal(db_session, emp1.id, setter.user_id, "g_emp1_b")
     performance_crud.update_goal(db_session, g1b.id, GoalUpdate(status=GoalStatusEnum.COMPLETED.value))
-    create_dummy_goal(db_session, emp2.id, setter.id, "g_emp2_a")
+    create_dummy_goal(db_session, emp2.id, setter.user_id, "g_emp2_a")
 
     emp1_goals_all = performance_crud.get_goals_for_employee(db_session, emp1.id)
     assert len(emp1_goals_all) == 2
@@ -137,7 +135,7 @@ def test_get_goals_for_employee(db_session: Session):
 def test_update_goal(db_session: Session):
     emp = create_dummy_employee(db_session, "g3")
     setter = create_dummy_user(db_session, "setter_g3")
-    created_g = create_dummy_goal(db_session, emp.id, setter.id, "g3_update")
+    created_g = create_dummy_goal(db_session, emp.id, setter.user_id, "g3_update")
 
     update_data = GoalUpdate(title="Updated Test Goal g3", status=GoalStatusEnum.IN_PROGRESS.value, description="Now in progress")
     updated_g = performance_crud.update_goal(db_session, created_g.id, update_data)
@@ -151,7 +149,7 @@ def test_update_goal(db_session: Session):
 def test_delete_goal(db_session: Session):
     emp = create_dummy_employee(db_session, "g4")
     setter = create_dummy_user(db_session, "setter_g4")
-    created_g = create_dummy_goal(db_session, emp.id, setter.id, "g4_delete")
+    created_g = create_dummy_goal(db_session, emp.id, setter.user_id, "g4_delete")
 
     deleted_g = performance_crud.delete_goal(db_session, created_g.id)
     assert deleted_g is not None
@@ -213,29 +211,29 @@ def setup_pr_data(db_session: Session):
     employee = create_dummy_employee(db_session, "pr_emp")
     reviewer = create_dummy_user(db_session, "pr_reviewer")
     cycle = create_dummy_review_cycle(db_session, "pr_cycle")
-    goal1 = create_dummy_goal(db_session, employee.id, reviewer.id, "pr_g1")
-    goal2 = create_dummy_goal(db_session, employee.id, reviewer.id, "pr_g2")
-    goal_other_emp = create_dummy_goal(db_session, "other-emp-id", reviewer.id, "pr_g_other")
+    goal1 = create_dummy_goal(db_session, employee.id, reviewer.user_id, "pr_g1")
+    goal2 = create_dummy_goal(db_session, employee.id, reviewer.user_id, "pr_g2")
+    goal_other_emp = create_dummy_goal(db_session, "other-emp-id", reviewer.user_id, "pr_g_other")
     return employee, reviewer, cycle, goal1, goal2, goal_other_emp
 
 def test_create_performance_review(db_session: Session, setup_pr_data):
     employee, reviewer, cycle, _, _, _ = setup_pr_data
     pr_data = PerformanceReviewCreate(
         employee_id=employee.id,
-        reviewer_id=reviewer.id,
+        reviewer_id=reviewer.user_id,
         review_cycle_id=cycle.id,
         overall_rating=4
     )
-    created_pr = performance_crud.create_performance_review(db_session, pr_data, current_user_id=reviewer.id)
+    created_pr = performance_crud.create_performance_review(db_session, pr_data, current_user_id=reviewer.user_id)
     assert created_pr.id is not None
     assert created_pr.employee_id == employee.id
-    assert created_pr.reviewer_id == reviewer.id
+    assert created_pr.reviewer_id == reviewer.user_id
     assert created_pr.status == PerformanceReviewStatusEnum.DRAFT
 
 def test_get_performance_review(db_session: Session, setup_pr_data):
     employee, reviewer, cycle, _, _, _ = setup_pr_data
-    pr_data = PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.id, review_cycle_id=cycle.id)
-    created_pr = performance_crud.create_performance_review(db_session, pr_data, reviewer.id)
+    pr_data = PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.user_id, review_cycle_id=cycle.id)
+    created_pr = performance_crud.create_performance_review(db_session, pr_data, reviewer.user_id)
 
     retrieved_pr = performance_crud.get_performance_review(db_session, created_pr.id)
     assert retrieved_pr is not None
@@ -246,8 +244,8 @@ def test_get_performance_reviews_for_employee(db_session: Session, setup_pr_data
     employee, reviewer, cycle1, _, _, _ = setup_pr_data
     cycle2 = create_dummy_review_cycle(db_session, "pr_cycle2_emp")
 
-    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.id, review_cycle_id=cycle1.id), reviewer.id)
-    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.id, review_cycle_id=cycle2.id), reviewer.id)
+    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.user_id, review_cycle_id=cycle1.id), reviewer.user_id)
+    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.user_id, review_cycle_id=cycle2.id), reviewer.user_id)
 
     reviews_all_cycles = performance_crud.get_performance_reviews_for_employee(db_session, employee.id)
     assert len(reviews_all_cycles) == 2
@@ -260,16 +258,16 @@ def test_get_performance_reviews_by_reviewer(db_session: Session, setup_pr_data)
     employee2 = create_dummy_employee(db_session, "pr_emp2_rev")
     reviewer2 = create_dummy_user(db_session, "pr_reviewer2_rev")
 
-    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee1.id, reviewer_id=reviewer1.id, review_cycle_id=cycle.id), reviewer1.id)
-    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee2.id, reviewer_id=reviewer1.id, review_cycle_id=cycle.id), reviewer1.id)
-    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee1.id, reviewer_id=reviewer2.id, review_cycle_id=cycle.id), reviewer2.id)
+    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee1.id, reviewer_id=reviewer1.user_id, review_cycle_id=cycle.id), reviewer1.user_id)
+    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee2.id, reviewer_id=reviewer1.user_id, review_cycle_id=cycle.id), reviewer1.user_id)
+    performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee1.id, reviewer_id=reviewer2.user_id, review_cycle_id=cycle.id), reviewer2.user_id)
 
-    reviews_by_reviewer1 = performance_crud.get_performance_reviews_by_reviewer(db_session, reviewer1.id)
+    reviews_by_reviewer1 = performance_crud.get_performance_reviews_by_reviewer(db_session, reviewer1.user_id)
     assert len(reviews_by_reviewer1) == 2
 
 def test_update_performance_review_basic_fields(db_session: Session, setup_pr_data):
     employee, reviewer, cycle, _, _, _ = setup_pr_data
-    pr = performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.id, review_cycle_id=cycle.id), reviewer.id)
+    pr = performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.user_id, review_cycle_id=cycle.id), reviewer.user_id)
 
     update_data = PerformanceReviewUpdate(overall_rating=5, manager_comments="Excellent work!", status=PerformanceReviewStatusEnum.COMPLETED.value)
     updated_pr = performance_crud.update_performance_review(db_session, pr.id, update_data)
@@ -279,7 +277,7 @@ def test_update_performance_review_basic_fields(db_session: Session, setup_pr_da
 
 def test_update_performance_review_link_unlink_goals(db_session: Session, setup_pr_data):
     employee, reviewer, cycle, goal1, goal2, goal_other_emp = setup_pr_data
-    pr = performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.id, review_cycle_id=cycle.id), reviewer.id)
+    pr = performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.user_id, review_cycle_id=cycle.id), reviewer.user_id)
 
     # Link goal1
     performance_crud.update_performance_review(db_session, pr.id, PerformanceReviewUpdate(goal_ids_to_link=[goal1.id]))
@@ -318,7 +316,7 @@ def test_update_performance_review_link_unlink_goals(db_session: Session, setup_
 
 def test_delete_performance_review(db_session: Session, setup_pr_data):
     employee, reviewer, cycle, goal1, _, _ = setup_pr_data
-    pr = performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.id, review_cycle_id=cycle.id), reviewer.id)
+    pr = performance_crud.create_performance_review(db_session, PerformanceReviewCreate(employee_id=employee.id, reviewer_id=reviewer.user_id, review_cycle_id=cycle.id), reviewer.user_id)
     performance_crud.update_performance_review(db_session, pr.id, PerformanceReviewUpdate(goal_ids_to_link=[goal1.id]))
     db_session.refresh(pr)
     assert len(pr.goals_reviewed) == 1

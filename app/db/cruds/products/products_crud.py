@@ -7,16 +7,22 @@ from ...generic_crud import _manage_conn
 logger = logging.getLogger(__name__)
 
 @_manage_conn
-def add_product(product_data: dict, conn: sqlite3.Connection = None) -> int | None:
+def add_product(product_data: dict, conn: sqlite3.Connection = None) -> Dict[str, Any]:
     """
     Adds a new product to the database.
 
-    Only the columns that really exist in the `products` table are written.
-    The previous version also inserted a `product_code` column, which no
-    migration ever created, so every call failed with
-    `sqlite3.OperationalError: no such column: product_code` and returned None:
-    adding a product was impossible. Unknown keys are now reported instead of
-    being silently dropped.
+    Returns ``{'success': True, 'id': <new id>}`` or
+    ``{'success': False, 'error': '<reason>'}``.
+
+    The return type is a dict because that is what every caller expects:
+    ``api/products.py``, ``commande_dialog`` and
+    ``manage_global_products_dialog`` all do ``result.get('success')``. The
+    function used to return a bare ``int``, so those three call sites raised
+    ``AttributeError: 'int' object has no attribute 'get'`` — creating a product
+    from the GUI or the API failed after the row had already been inserted.
+
+    ``product_code`` is written when supplied: the column exists since migration
+    ``c6f1a8d3e5b2`` and the API declares it required.
     """
     cursor = conn.cursor()
     now = datetime.utcnow().isoformat()
@@ -24,7 +30,7 @@ def add_product(product_data: dict, conn: sqlite3.Connection = None) -> int | No
     columns = (
         'product_name', 'description', 'category', 'base_unit_price',
         'is_active', 'created_at', 'updated_at', 'language_code', 'weight',
-        'dimensions', 'unit_of_measure',
+        'dimensions', 'unit_of_measure', 'product_code',
     )
     unknown = set(product_data) - set(columns)
     if unknown:
@@ -49,13 +55,17 @@ def add_product(product_data: dict, conn: sqlite3.Connection = None) -> int | No
         product_data.get('weight'),
         product_data.get('dimensions'),
         product_data.get('unit_of_measure'),
+        product_data.get('product_code'),
     )
     try:
         cursor.execute(sql, params)
-        return cursor.lastrowid
+        return {'success': True, 'id': cursor.lastrowid}
+    except sqlite3.IntegrityError as e:
+        logger.error(f"Error adding product (integrity): {e}")
+        return {'success': False, 'error': f"Constraint violated: {e}"}
     except sqlite3.Error as e:
         logger.error(f"Error adding product: {e}")
-        return None
+        return {'success': False, 'error': str(e)}
 
 @_manage_conn
 def get_product_by_id(product_id: int, conn: sqlite3.Connection = None, include_deleted: bool = False) -> Optional[Dict[str, Any]]:
@@ -66,6 +76,28 @@ def get_product_by_id(product_id: int, conn: sqlite3.Connection = None, include_
 
     cursor = conn.cursor()
     cursor.execute(query, (product_id,))
+    row = cursor.fetchone()
+    return dict(row) if row else None
+
+
+@_manage_conn
+def get_product_by_code(
+    product_code: str, conn: sqlite3.Connection = None, include_deleted: bool = False
+) -> Optional[Dict[str, Any]]:
+    """
+    Fetches a single product by its ``product_code``.
+
+    ``app/api/products.py`` has always exposed ``GET /api/products/code/{code}``
+    and called this function, but it did not exist — the route raised
+    ``AttributeError`` and answered 500. The column it queries was added in
+    migration ``c6f1a8d3e5b2``.
+    """
+    query = "SELECT * FROM products WHERE product_code = ?"
+    if not include_deleted:
+        query += " AND is_deleted = 0"
+
+    cursor = conn.cursor()
+    cursor.execute(query, (product_code,))
     row = cursor.fetchone()
     return dict(row) if row else None
 
@@ -158,7 +190,7 @@ def update_product(product_id: int, update_data: Dict[str, Any], conn: sqlite3.C
 
     update_data['updated_at'] = datetime.utcnow().isoformat()
 
-    valid_columns = ['product_name', 'description', 'category', 'base_unit_price', 'is_active', 'updated_at', 'language_code', 'weight', 'dimensions', 'unit_of_measure', 'is_deleted', 'deleted_at']
+    valid_columns = ['product_name', 'description', 'category', 'base_unit_price', 'is_active', 'updated_at', 'language_code', 'weight', 'dimensions', 'unit_of_measure', 'is_deleted', 'deleted_at', 'product_code']
     to_set = {k: v for k, v in update_data.items() if k in valid_columns}
     if not to_set: return False
 

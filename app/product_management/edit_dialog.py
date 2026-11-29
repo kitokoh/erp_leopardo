@@ -636,7 +636,7 @@ class ProductEditDialog(QDialog):
 
         if self.product_id is not None: # Editing existing product
             try:
-                success = products_crud.update_product(product_id=self.product_id, data=updated_product_data)
+                success = products_crud.update_product(product_id=self.product_id, update_data=updated_product_data)
                 if success:
                     # QMessageBox.information(self, self.tr("Success"), self.tr("Product details saved successfully."))
                     product_saved_successfully = True

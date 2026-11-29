@@ -4,12 +4,15 @@ Tests for app/db/cruds/products/products_crud.py.
 These tests were previously written against an API and a schema that no longer
 exist:
 
-* they called ``ProductsCRUD().add_product(data, conn=...)`` and expected a
-  ``{'success': ..., 'id': ...}`` dict, while the module exposes plain
-  *functions* (``add_product(product_data, conn=...)``) returning the new id;
+* they called ``ProductsCRUD().add_product(data, conn=...)``, while the module
+  exposes plain *functions* (``add_product(product_data, conn=...)``);
 * they created their own ``Products`` / ``ProductDimensions`` /
-  ``ProductEquivalencies`` tables with a ``product_code`` column, while the real
-  ``products`` table (Alembic head) has no ``product_code`` column at all.
+  ``ProductEquivalencies`` tables instead of using the migrated schema.
+
+``add_product`` returns ``{'success': True, 'id': ...}`` (or
+``{'success': False, 'error': ...}``) because that is what the API and the GUI
+callers read; ``_add`` below unwraps the id for these tests. ``product_code`` is
+a real column since migration ``c6f1a8d3e5b2``.
 
 They now run against a real, migrated SQLite database (Alembic head) and the
 real function signatures, so they exercise the same schema the application uses.
@@ -73,11 +76,21 @@ def _product(name="Test Product", **overrides):
     return data
 
 
+def _add(crud, data, conn=None):
+    """Calls ``add_product`` and returns the new id (or None on failure).
+
+    ``add_product`` returns a ``{'success': ..., 'id': ...}`` dict because the
+    API and the GUI read it that way; these tests only need the id.
+    """
+    result = crud.add_product(data, conn=conn)
+    return result["id"] if result.get("success") else None
+
+
 # --------------------------------------------------------------------------- #
 # Create
 # --------------------------------------------------------------------------- #
 def test_add_product_success(conn, crud):
-    product_id = crud.add_product(_product(), conn=conn)
+    product_id = _add(crud, _product(), conn=conn)
     assert product_id is not None
 
     row = conn.execute(
@@ -92,7 +105,7 @@ def test_add_product_success(conn, crud):
 
 def test_add_product_defaults_language_and_active(conn, crud):
     """language_code is NOT NULL: a missing value must not break the insert."""
-    product_id = crud.add_product(
+    product_id = _add(crud, 
         {"product_name": "No Lang", "base_unit_price": 5.0}, conn=conn
     )
     assert product_id is not None
@@ -112,7 +125,7 @@ def test_add_product_ignores_unknown_keys(conn, crud):
     schema does not have; the old implementation put it in the INSERT and every
     call raised `no such column: product_code`.
     """
-    product_id = crud.add_product(
+    product_id = _add(crud, 
         _product("With Unknown Key", product_code="TP001"), conn=conn
     )
     assert product_id is not None
@@ -120,14 +133,14 @@ def test_add_product_ignores_unknown_keys(conn, crud):
 
 def test_add_product_missing_name_is_rejected_by_schema(conn, crud):
     """product_name is NOT NULL, so the insert must fail and return None."""
-    assert crud.add_product({"base_unit_price": 1.0}, conn=conn) is None
+    assert _add(crud, {"base_unit_price": 1.0}, conn=conn) is None
 
 
 # --------------------------------------------------------------------------- #
 # Read
 # --------------------------------------------------------------------------- #
 def test_get_product_by_id(conn, crud):
-    product_id = crud.add_product(_product("Get By Id"), conn=conn)
+    product_id = _add(crud, _product("Get By Id"), conn=conn)
 
     found = crud.get_product_by_id(product_id, conn=conn)
     assert found is not None
@@ -139,7 +152,7 @@ def test_get_product_by_id_not_found(conn, crud):
 
 
 def test_get_product_by_name(conn, crud):
-    crud.add_product(_product("Named Product"), conn=conn)
+    _add(crud, _product("Named Product"), conn=conn)
 
     found = crud.get_product_by_name("Named Product", conn=conn)
     assert found is not None
@@ -149,7 +162,7 @@ def test_get_product_by_name(conn, crud):
 
 def test_get_all_products_pagination_and_ordering(conn, crud):
     for name in ("Alpha", "Bravo", "Charlie"):
-        crud.add_product(_product(name), conn=conn)
+        _add(crud, _product(name), conn=conn)
 
     everything = crud.get_all_products(conn=conn)
     assert [p["product_name"] for p in everything] == ["Alpha", "Bravo", "Charlie"]
@@ -162,8 +175,8 @@ def test_get_all_products_pagination_and_ordering(conn, crud):
 
 
 def test_get_all_products_is_active_filter(conn, crud):
-    crud.add_product(_product("Active One", is_active=True), conn=conn)
-    crud.add_product(_product("Inactive One", is_active=False), conn=conn)
+    _add(crud, _product("Active One", is_active=True), conn=conn)
+    _add(crud, _product("Inactive One", is_active=False), conn=conn)
 
     active = crud.get_all_products(conn=conn, filters={"is_active": True})
     assert [p["product_name"] for p in active] == ["Active One"]
@@ -173,9 +186,9 @@ def test_get_all_products_is_active_filter(conn, crud):
 
 
 def test_get_products_by_name_pattern(conn, crud):
-    crud.add_product(_product("Blue Widget"), conn=conn)
-    crud.add_product(_product("Red Widget"), conn=conn)
-    crud.add_product(_product("Green Gadget"), conn=conn)
+    _add(crud, _product("Blue Widget"), conn=conn)
+    _add(crud, _product("Red Widget"), conn=conn)
+    _add(crud, _product("Green Gadget"), conn=conn)
 
     widgets = crud.get_products_by_name_pattern("Widget", conn=conn)
     assert sorted(p["product_name"] for p in widgets) == ["Blue Widget", "Red Widget"]
@@ -184,12 +197,12 @@ def test_get_products_by_name_pattern(conn, crud):
 def test_get_total_products_count(conn, crud):
     assert crud.get_total_products_count(conn=conn) == 0
 
-    crud.add_product(_product("Counted 1"), conn=conn)
-    crud.add_product(_product("Counted 2"), conn=conn)
+    _add(crud, _product("Counted 1"), conn=conn)
+    _add(crud, _product("Counted 2"), conn=conn)
     assert crud.get_total_products_count(conn=conn) == 2
 
     # A soft-deleted product is excluded by default and included on demand.
-    deleted_id = crud.add_product(_product("Counted 3"), conn=conn)
+    deleted_id = _add(crud, _product("Counted 3"), conn=conn)
     crud.delete_product(deleted_id, conn=conn)
     assert crud.get_total_products_count(conn=conn) == 2
     assert crud.get_total_products_count(conn=conn, include_deleted=True) == 3
@@ -199,7 +212,7 @@ def test_get_total_products_count(conn, crud):
 # Update
 # --------------------------------------------------------------------------- #
 def test_update_product(conn, crud):
-    product_id = crud.add_product(_product("Before"), conn=conn)
+    product_id = _add(crud, _product("Before"), conn=conn)
 
     assert crud.update_product(
         product_id, {"product_name": "After", "base_unit_price": 42.0}, conn=conn
@@ -218,7 +231,7 @@ def test_update_product_ignores_unknown_keys(conn, crud):
     what matters is that the row's real columns are untouched and that no
     `no such column` error is raised.
     """
-    product_id = crud.add_product(_product("Untouched"), conn=conn)
+    product_id = _add(crud, _product("Untouched"), conn=conn)
 
     assert crud.update_product(product_id, {"product_code": "X"}, conn=conn) is True
 
@@ -238,7 +251,7 @@ def test_update_product_non_existent(conn, crud):
 # Soft delete
 # --------------------------------------------------------------------------- #
 def test_delete_product_is_a_soft_delete(conn, crud):
-    product_id = crud.add_product(_product("To Delete"), conn=conn)
+    product_id = _add(crud, _product("To Delete"), conn=conn)
 
     assert crud.delete_product(product_id, conn=conn) is True
 

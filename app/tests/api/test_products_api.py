@@ -1,129 +1,84 @@
-import pytest
-from fastapi.testclient import TestClient
-from fastapi import FastAPI, Depends, HTTPException
-import sqlite3
-import os
-import sys
+"""
+Tests for ``app/api/products.py``.
 
-# Add project root to sys.path to allow importing project modules
+The previous version hand-built a ``Products`` table (PascalCase, with
+``is_deleted`` / ``deleted_at`` columns the migrations never create) in an
+in-memory database, then monkey-patched ``products_crud.get_db_connection`` —
+an attribute that does not exist on that module, so setup died with
+``AttributeError: module 'app.db.cruds.products.products_crud' has no attribute
+'get_db_connection'``.
+
+These tests run against a real, migrated SQLite database (Alembic head). The
+cursor-based CRUDs get their connection from ``db.connection``, which is pointed
+at the migrated file with ``set_db_config`` — the same mechanism the application
+uses at startup, so no monkey-patching is involved.
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/api/test_products_api.py -q
+"""
+
+import os
+import sqlite3
+import sys
+import tempfile
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../../')))
 
 from app.api.products import router as products_router
-from app.api.auth import get_current_active_user # Import the dependency
+from app.api.auth import get_current_active_user
+from app.db import connection as db_connection
 from app.db.cruds.products import products_crud
-from api.models import ProductCreate, ProductResponse, ProductUpdate, UserInDB
+from app.api.models import UserInDB
+from app.tests.db.alembic_db import migrate
 
-# Global variable for the database connection
-DATABASE_URL = ":memory:"
 conn = None
 client = None
 app = None
 
-# --- Mock Authentication ---
+
 async def override_get_current_active_user() -> UserInDB:
-    # Return a mock/test user
     return UserInDB(
         username="testuser",
         email="test@example.com",
         full_name="Test User",
         role="admin",
         is_active=True,
-        user_id="test_user_uuid" # Example UUID
+        user_id="test_user_uuid",
     )
 
-# --- Test Setup & Teardown ---
+
 def setup_module(module):
     global conn, client, app
 
-    # Create an in-memory SQLite database
-    conn = sqlite3.connect(DATABASE_URL)
+    tmpdir = tempfile.mkdtemp()
+    db_path = os.path.join(tmpdir, "test.db")
+    migrate(db_path)
+
+    # Point the cursor-based CRUDs at the migrated database, exactly as the
+    # application does at startup.
+    db_connection.set_db_config({"database_type": "sqlite", "database_path": db_path})
+
+    conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    cursor = conn.cursor()
+    conn.execute("PRAGMA foreign_keys = ON;")
 
-    # Create Products table (schema similar to db/init_schema.py for Products)
-    cursor.execute("""
-        CREATE TABLE Products (
-            product_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product_name TEXT NOT NULL,
-            product_code TEXT UNIQUE,
-            description TEXT,
-            category TEXT,
-            language_code TEXT DEFAULT 'fr',
-            base_unit_price REAL NOT NULL,
-            unit_of_measure TEXT,
-            weight REAL,
-            dimensions TEXT,
-            is_active INTEGER DEFAULT 1,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            is_deleted INTEGER DEFAULT 0,
-            deleted_at TEXT
-        )
-    """)
-    # Create ProductMediaLinks table as it's used by products_crud.get_product_by_id and others implicitly
-    # to return media_links. If not present, those calls might fail.
-    cursor.execute("""
-        CREATE TABLE ProductMediaLinks (
-            link_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product_id INTEGER NOT NULL,
-            media_item_id TEXT NOT NULL,
-            display_order INTEGER DEFAULT 0,
-            alt_text TEXT,
-            created_at TEXT,
-            FOREIGN KEY (product_id) REFERENCES Products(product_id) ON DELETE CASCADE,
-            UNIQUE (product_id, media_item_id)
-        )
-    """)
-    # Mock MediaItems table if product_media_links_crud.get_media_links_for_product joins with it
-    cursor.execute("""
-        CREATE TABLE MediaItems (
-            media_item_id TEXT PRIMARY KEY,
-            title TEXT,
-            description TEXT,
-            item_type TEXT,
-            filepath TEXT,
-            thumbnail_path TEXT,
-            uploader_user_id TEXT,
-            created_at TEXT,
-            updated_at TEXT
-        )
-    """)
-
-    conn.commit()
-
-    # Pass the connection to the CRUD instance if it expects it (it uses @_manage_conn)
-    # products_crud.products_crud_instance.conn = conn # Not needed due to @_manage_conn
-
-    # Setup FastAPI app and TestClient
     app = FastAPI()
     app.include_router(products_router)
-
-    # Override the dependency for authentication
     app.dependency_overrides[get_current_active_user] = override_get_current_active_user
-
     client = TestClient(app)
-
-    # Monkeypatch products_crud to use the test_conn for its @_manage_conn decorator
-    # This is crucial for CRUD operations to use the in-memory DB
-    original_get_db_connection = products_crud.get_db_connection
-    def get_test_db_connection():
-        return conn
-    products_crud.get_db_connection = get_test_db_connection
-
-    # Also patch for product_media_links_crud if it's used for media_links formatting
-    if hasattr(products_crud, 'product_media_links_crud') and \
-       hasattr(products_crud.product_media_links_crud, 'get_db_connection'):
-        products_crud.product_media_links_crud.get_db_connection = get_test_db_connection
 
 
 def teardown_module(module):
     global conn
     if conn:
         conn.close()
-    # Restore original get_db_connection if necessary, though for module scope, not strictly needed.
+        conn = None
 
 
-# --- Helper function to add a product directly to DB for testing GET/PUT/DELETE ---
 def add_product_direct_db(name="Direct Product", code="DP001", price=10.0, lang="en"):
     data = {
         "product_name": name,
@@ -134,7 +89,13 @@ def add_product_direct_db(name="Direct Product", code="DP001", price=10.0, lang=
     }
     result = products_crud.add_product(data, conn=conn)
     assert result['success'], f"Failed to add product directly to DB: {result.get('error')}"
+    # ``_manage_conn`` only commits when it opened the connection itself; with an
+    # external ``conn=`` the caller owns the transaction. Without this commit the
+    # API (which opens its own connection to the same file) never sees the row
+    # and answers 404.
+    conn.commit()
     return result['id']
+
 
 # --- Test Cases ---
 

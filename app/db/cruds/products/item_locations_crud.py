@@ -34,7 +34,7 @@ class ItemLocationsCRUD:
     # --- ItemLocations Table Operations ---
 
     @_manage_conn
-    def add_item_location(self, conn: sqlite3.Connection, location_data: Dict[str, Any]) -> Dict[str, Any]:
+    def add_item_location(self, location_data: Dict[str, Any], conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Adds a new item location to the database.
 
@@ -82,7 +82,7 @@ class ItemLocationsCRUD:
             conn.commit()
 
             # Fetch and return the newly created location data
-            fetch_result = self.get_item_location_by_id(location_id=location_id, conn_passed=conn)
+            fetch_result = self.get_item_location_by_id(location_id=location_id, conn=conn)
             if fetch_result['success']:
                 logger.info(f"Successfully added item location: {location_id} - {location_data['location_name']}")
                 return {'success': True, 'data': fetch_result['data']}
@@ -99,7 +99,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def get_item_location_by_id(self, conn: sqlite3.Connection, location_id: str) -> Dict[str, Any]:
+    def get_item_location_by_id(self, location_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Fetches a specific item location by its unique ID.
 
@@ -125,7 +125,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def get_item_locations_by_parent_id(self, conn: sqlite3.Connection, parent_location_id: Optional[str]) -> Dict[str, Any]:
+    def get_item_locations_by_parent_id(self, parent_location_id: Optional[str], conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Fetches all item locations that are direct children of a given parent location.
         If parent_location_id is None, it fetches all top-level locations (those without a parent).
@@ -153,7 +153,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def get_all_item_locations(self, conn: sqlite3.Connection, location_type: Optional[str] = None) -> Dict[str, Any]:
+    def get_all_item_locations(self, location_type: Optional[str] = None, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Fetches all item locations, optionally filtering by location type.
 
@@ -182,7 +182,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def update_item_location(self, conn: sqlite3.Connection, location_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:
+    def update_item_location(self, location_id: str, update_data: Dict[str, Any], conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Updates an existing item location's details.
 
@@ -229,7 +229,7 @@ class ItemLocationsCRUD:
             if cursor.rowcount == 0:
                 return {'success': False, 'error': 'ItemLocation not found or no changes made.'}
 
-            updated_location = self.get_item_location_by_id(location_id=location_id, conn_passed=conn)
+            updated_location = self.get_item_location_by_id(location_id=location_id, conn=conn)
             return updated_location # This already wraps in success/data or error
         except sqlite3.IntegrityError as e:
             logger.error(f"Error updating item location {location_id}: {e}")
@@ -239,7 +239,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def delete_item_location(self, conn: sqlite3.Connection, location_id: str) -> Dict[str, Any]:
+    def delete_item_location(self, location_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Deletes a location.
         Prevents deletion if child locations exist.
@@ -248,7 +248,7 @@ class ItemLocationsCRUD:
         cursor = conn.cursor()
         try:
             # Check for child locations
-            children_check = self.get_item_locations_by_parent_id(parent_location_id=location_id, conn_passed=conn)
+            children_check = self.get_item_locations_by_parent_id(parent_location_id=location_id, conn=conn)
             if children_check['success'] and children_check['data']:
                 return {'success': False, 'error': 'Cannot delete location with child locations. Re-parent or delete children first.'}
 
@@ -269,7 +269,7 @@ class ItemLocationsCRUD:
     # --- ItemStorageLocations Table Operations (Formerly ProductStorageLocations) ---
 
     @_manage_conn
-    def link_item_to_location(self, conn: sqlite3.Connection, data: Dict[str, Any]) -> Dict[str, Any]:
+    def link_item_to_location(self, data: Dict[str, Any], conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Links an internal stock item to an item location.
 
@@ -294,6 +294,25 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': 'Missing required fields (item_id, location_id).'}
 
         try:
+            # Reject a duplicate link. Without this check the same item could be
+            # linked to the same location any number of times, and the inventory
+            # screen would list it once per link with the quantity split across
+            # rows — the total looked right but no single row did.
+            cursor.execute(
+                "SELECT item_storage_location_id FROM item_storage_locations "
+                "WHERE item_id = ? AND location_id = ?",
+                (data['item_id'], data['location_id']),
+            )
+            if cursor.fetchone():
+                logger.warning(
+                    f"link_item_to_location: item {data['item_id']} is already linked "
+                    f"to location {data['location_id']}."
+                )
+                return {
+                    'success': False,
+                    'error': 'Item is already linked to this location.',
+                }
+
             sql = """
                 INSERT INTO item_storage_locations (
                     item_storage_location_id, item_id, location_id,
@@ -312,7 +331,7 @@ class ItemLocationsCRUD:
             cursor.execute(sql, params)
             conn.commit()
 
-            new_link = self.get_item_storage_location_by_id(isl_id=isl_id, conn_passed=conn)
+            new_link = self.get_item_storage_location_by_id(isl_id=isl_id, conn=conn)
             if new_link['success']:
                 logger.info(f"Successfully linked item {data['item_id']} to location {data['location_id']}. Link ID: {isl_id}")
                 return {'success': True, 'data': new_link['data']}
@@ -329,7 +348,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def get_item_storage_location_by_id(self, conn: sqlite3.Connection, isl_id: str) -> Dict[str, Any]:
+    def get_item_storage_location_by_id(self, isl_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Fetches a specific item-location link by its unique ID.
 
@@ -354,7 +373,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def get_locations_for_item(self, conn: sqlite3.Connection, item_id: str) -> Dict[str, Any]:
+    def get_locations_for_item(self, item_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Fetches all locations where a specific internal stock item is stored.
         Includes quantity, notes, and joins with ItemLocations for location details.
@@ -387,7 +406,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def get_items_in_location(self, conn: sqlite3.Connection, location_id: str) -> Dict[str, Any]:
+    def get_items_in_location(self, location_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Fetches all internal stock items stored in a specific location.
         Includes quantity, notes, and joins with InternalStockItems for item details.
@@ -407,7 +426,7 @@ class ItemLocationsCRUD:
                     isl.item_storage_location_id, isl.item_id, isl.location_id,
                     isl.quantity, isl.notes, isl.created_at AS isl_created_at, isl.updated_at AS isl_updated_at,
                     isi.item_name, isi.item_code, isi.description AS item_description, isi.category AS item_category,
-                    isi.manufacturer, isi.supplier, isi.unit_of_measure
+                    isi.unit_of_measure
                 FROM item_storage_locations isl
                 JOIN internal_stock_items isi ON isl.item_id = isi.item_id
                 WHERE isl.location_id = ?
@@ -420,7 +439,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def update_item_in_location(self, conn: sqlite3.Connection, isl_id: str, update_data: Dict[str, Any]) -> Dict[str, Any]:
+    def update_item_in_location(self, isl_id: str, update_data: Dict[str, Any], conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Updates details (quantity, notes) of an item in a specific location link.
 
@@ -462,7 +481,7 @@ class ItemLocationsCRUD:
             if cursor.rowcount == 0:
                 return {'success': False, 'error': 'ItemStorageLocation not found or no changes made.'}
             logger.info(f"Successfully updated item link {isl_id}.")
-            updated_link = self.get_item_storage_location_by_id(isl_id=isl_id, conn_passed=conn)
+            updated_link = self.get_item_storage_location_by_id(isl_id=isl_id, conn=conn)
             return updated_link
         except sqlite3.IntegrityError as e:
             logger.error(f"Error updating item in location link {isl_id}: {e}", exc_info=True)
@@ -472,7 +491,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def unlink_item_from_location(self, conn: sqlite3.Connection, isl_id: str) -> Dict[str, Any]:
+    def unlink_item_from_location(self, isl_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Removes an item-location link by its ItemStorageLocation ID.
 
@@ -497,7 +516,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred: {e}"}
 
     @_manage_conn
-    def unlink_item_from_specific_location(self, conn: sqlite3.Connection, item_id: str, location_id: str) -> Dict[str, Any]:
+    def unlink_item_from_specific_location(self, item_id: str, location_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Removes an item-location link using the item ID and location ID.
 
@@ -527,7 +546,7 @@ class ItemLocationsCRUD:
 
     # --- Helper functions --- (get_full_location_path_str remains relevant for ItemLocations)
 
-    def _get_location_path_recursive(self, conn: sqlite3.Connection, location_id: str, path_list: List[str]) -> None:
+    def _get_location_path_recursive(self, location_id: str, path_list: List[str], conn: sqlite3.Connection = None) -> None:
         """
         Internal helper to recursively fetch parent location names to build a path.
         This method expects an active database connection and cursor to be managed by the caller,
@@ -552,11 +571,11 @@ class ItemLocationsCRUD:
         if current_loc:
             path_list.insert(0, current_loc['location_name']) # Prepend current location name
             if current_loc['parent_location_id']:
-                self._get_location_path_recursive(conn, current_loc['parent_location_id'], path_list)
+                self._get_location_path_recursive(current_loc['parent_location_id'], path_list, conn=conn)
         # If location_id is not found, it simply won't add to path_list, effectively stopping recursion for that branch.
 
     @_manage_conn
-    def get_full_location_path_str(self, conn: sqlite3.Connection, location_id: str) -> Dict[str, Any]:
+    def get_full_location_path_str(self, location_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]:
         """
         Builds a human-readable path string for a location (e.g., "Main Area > Storage Unit 1 > Shelf B").
         The path is constructed by traversing up the parent_location_id references.
@@ -571,12 +590,12 @@ class ItemLocationsCRUD:
         """
         path_list = []
         try:
-            self._get_location_path_recursive(conn, location_id, path_list)
+            self._get_location_path_recursive(location_id, path_list, conn=conn)
 
             # If path_list is empty after recursion, it means the initial location_id was not found
             # or had no name. Try to get its name directly if it exists.
             if not path_list:
-                loc_details = self.get_item_location_by_id(location_id=location_id, conn_passed=conn)
+                loc_details = self.get_item_location_by_id(location_id=location_id, conn=conn)
                 if loc_details['success'] and loc_details['data']:
                     path_list.append(loc_details['data'].get('location_name', 'Unknown Location'))
                 else: # location_id is indeed not valid or inaccessible
@@ -589,7 +608,7 @@ class ItemLocationsCRUD:
             return {'success': False, 'error': f"An unexpected error occurred while generating path: {e}"}
 
     @_manage_conn
-    def get_item_in_specific_location(self, conn: sqlite3.Connection, item_id: str, location_id: str) -> Dict[str, Any]: # Renamed product_id to item_id (TEXT)
+    def get_item_in_specific_location(self, item_id: str, location_id: str, conn: sqlite3.Connection = None) -> Dict[str, Any]: # Renamed product_id to item_id (TEXT)
         """
         Checks if a specific internal stock item exists at a specific location and retrieves its details.
 

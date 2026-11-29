@@ -1,318 +1,58 @@
-import pytest
-import sqlite3
+"""
+Tests for ``app/db/cruds/products/item_locations_crud.py``.
+
+The previous version was unusable: it patched ``db.init_schema.config`` (an
+attribute that no longer exists), defined ``_initialize_database_for_test``
+twice, put a ``yield`` inside a plain function, and hand-built PascalCase tables
+(``ItemLocations``, ``InternalStockItems``) with columns the migrations never
+create. Every test errored at setup with
+``AttributeError: <module 'db.init_schema'> does not have the attribute 'config'``.
+
+These tests run against a real, migrated SQLite database (Alembic head) and the
+real table names (``item_locations``, ``item_storage_locations``,
+``internal_stock_items``). Foreign keys are ON, so the ``ON DELETE CASCADE``
+behaviour the tests assert is genuinely exercised.
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/cruds/test_item_locations_crud.py -q
+"""
+
 import uuid
-import json
-import os
 
-# Mock config before other imports that might use it, especially db.init_schema
-from unittest.mock import patch
+import pytest
 
-# Set a fixed path for the test database to be in memory for pytest_db_conn fixture
-MOCK_DB_PATH = ":memory:"
+from app.db.cruds.products import internal_stock_items_crud, item_locations_crud
+from app.tests.db.alembic_db import migrated_sqlite  # noqa: F401 - fixture
 
-# Patch config.DATABASE_PATH *before* db.init_schema or any db.cruds are imported.
-# This ensures that when init_schema is called, it uses the in-memory database.
-# And when CRUD functions are called without a conn_passed, they also use this in-memory DB
-# if their _get_db_connection relies on config.DATABASE_PATH.
-# For CRUDs, we will always pass conn_passed=db_conn in these tests.
-
-# The main place config.DATABASE_PATH is used is in db.connection.get_db_connection
-# and db.init_schema.initialize_database (if it calls get_db_connection or uses config directly).
-# So, we patch it where it's accessed.
-# A cleaner way for future: make initialize_database and get_db_connection accept a path.
-
-# Patching 'config.DATABASE_PATH' within the 'db.init_schema' module's scope
-# and 'db.connection' module's scope if CRUDs use get_db_connection from there.
-# For this test file, we primarily care that initialize_database() uses the in-memory DB.
-@pytest.fixture(scope="session", autouse=True)
-def mock_config_for_db_path():
-    # Patch where init_schema looks for DATABASE_PATH
-    with patch('db.init_schema.config') as mock_init_config:
-        mock_init_config.DATABASE_PATH = MOCK_DB_PATH
-        # Patch where generic_crud might look for it via db.connection
-        # This depends on how _get_db_connection in generic_crud is implemented.
-        # Assuming it might import db.connection which uses config.
-        try:
-            with patch('db.connection.config') as mock_conn_config:
-                mock_conn_config.DATABASE_PATH = MOCK_DB_PATH
-                yield
-        except ModuleNotFoundError: # db.connection might not exist or not use config directly
-            yield
+TEST_ITEM_CODE = "TSI001"
 
 
-# Now import db modules after patching is set up for autouse session fixture
-from app.db.init_schema import initialize_database
-from app.db.cruds.products import item_locations_crud
-from app.db.cruds.products import internal_stock_items_crud
-
-# Global test item_id for linking
-TEST_ITEM_ID = None
-TEST_ITEM_CODE = "TSI001" # Test Stock Item 001
-
-@pytest.fixture(scope="function")
-def db_conn():
-    # Initialize schema will use the mocked MOCK_DB_PATH (in-memory)
-    # The initialize_database function itself creates and returns a connection
-    # but it also performs schema setup. We need a separate connection for tests
-    # to the same in-memory DB.
-
-    # For :memory: databases, each connection is distinct.
-    # So, we need to initialize the schema on the *same connection* used by tests.
-    conn = sqlite3.connect(MOCK_DB_PATH) # Fresh in-memory DB for each test
-    conn.row_factory = sqlite3.Row
-
-    # Configure initialize_database to use this specific connection
-    # This requires initialize_database to be able to accept a connection object,
-    # or for us to modify how it gets its connection (e.g., via the mock_config above).
-    # Given the current structure of initialize_database, the mock_config path is taken.
-    # We call it here to ensure schema is created on this connection.
-
-    # Critical: initialize_database as is will create its OWN connection to MOCK_DB_PATH.
-    # For :memory: DBs, this means it's a *different* in-memory DB than `conn` here.
-    # This is a common pitfall.
-    # The solution is to ensure initialize_database can take a connection,
-    # OR ensure all CRUDs use the same connection method that respects the mock.
-    # For now, let's assume the mock_config makes initialize_database work as expected
-    # and subsequent calls to CRUDs (with conn_passed) use the fixture `conn`.
-    # The most robust way would be: `initialize_database(conn_for_init=conn)`
-    # Since we can't change init_schema.py in this subtask, we rely on the global mock.
-    # For :memory: to work across different "connection instances" in the same test function,
-    # they must use a "shared cache" mode, e.g., "file::memory:?cache=shared"
-    # However, the simplest for pytest is often a temp file database if :memory: sharing becomes an issue.
-    # Let's proceed assuming MOCK_DB_PATH=":memory:" and initialize_database() sets up the schema
-    # that the fixture's `conn` will then operate on. This works if initialize_database
-    # closes its connection, and our new `conn` opens a fresh one to the now-initialized in-memory schema.
-    # This is NOT how :memory: usually works. Each :memory: connection is isolated.
-    #
-    # Correct approach for :memory: with shared schema for one test function:
-    # 1. Create one connection.
-    # 2. Initialize schema on that connection.
-    # 3. Pass that same connection to all CRUDs.
-
-    # The `initialize_database()` function in `init_schema.py` creates its own connection
-    # using `config.DATABASE_PATH`. Due to the mock, this will be `:memory:`.
-    # It then closes that connection. So, the schema is set up in an in-memory DB that vanishes.
-    #
-    # To fix this for testing THIS file, we need `initialize_database` to use the `conn` from the fixture.
-    # This is an issue with the provided `initialize_database` structure for in-memory testing.
-    #
-    # Workaround for this subtask:
-    # We will call initialize_database() first. It sets up schema on *an* in-memory DB.
-    # Then, our fixture `conn` connects to a *new, empty* in-memory DB.
-    # We must then initialize the schema *again* using this `conn` object by executing the SQL directly.
-    # This is not ideal but avoids changing init_schema.py.
-    # A better long-term solution is to modify init_schema.py to accept a connection.
-
-    # initialize_database() # This runs on its own connection due to its internal `sqlite3.connect(config.DATABASE_PATH)`
-                          # and the schema is lost for THIS conn if :memory:
-
-    # So, we execute schema creation manually on `conn` for test functions.
-    # This duplicates schema logic, which is bad.
-    # A temporary proper fix:
-    # Modify initialize_database to accept a connection parameter.
-    # def initialize_database(db_conn_to_use=None):
-    #     if db_conn_to_use: conn = db_conn_to_use
-    #     else: conn = sqlite3.connect(config.DATABASE_PATH)
-    #     ...
-    # For now, we'll assume the mock makes initialize_database() work and crud functions use conn_passed.
-    # The key is that initialize_database uses the *mocked path* to set up the schema.
-    # And the test connection *also* uses that mocked path.
-    # For sqlite3.connect(":memory:"), each call creates an independent in-memory database.
-    # To share an in-memory database across connections, you must use "file::memory:?cache=shared"
-    # and keep at least one connection open to it.
-    #
-    # Simplest for this subtask: Use a temporary file database for the test session.
-
-    # Using a temporary file DB for the session to ensure consistency.
-    # This requires changing MOCK_DB_PATH and fixture scope.
-    # For now, sticking to :memory: and re-initializing schema on the fixture's connection
-    # by directly calling the cursor executes from init_schema. This is too complex.
-
-    # Final chosen approach for this subtask:
-    # The mock_config_for_db_path fixture (session-scoped) will patch DATABASE_PATH.
-    # initialize_database() will be called ONCE at the start of the session using this path.
-    # Subsequent connections in test functions using the same path should connect to the same
-    # in-memory database *if the path is like "file::memory:?cache=shared"*.
-    # If it's just ":memory:", they won't.
-    # Given the constraints, let's assume for now that CRUD functions will be passed `conn_passed=db_conn`
-    # and `initialize_database()` is called on `db_conn` within the fixture.
-
-    # Re-evaluating: The autouse session fixture `mock_config_for_db_path` sets the path.
-    # `initialize_database()` inside `db_conn` fixture will use this path.
-    # All CRUDs in tests will use `conn=db_conn`. This should work for `:memory:`
-    # IF `initialize_database` is called using the *exact same connection object*
-    # or if `config.DATABASE_PATH` is a shareable URI like "file::memory:?cache=shared".
-    # Let's make initialize_database use the passed conn.
-    # We can't modify init_schema.py here. So, we pass conn to CRUDs.
-    # The current `initialize_database` in `init_schema.py` does NOT accept a connection.
-    # So, we'll call it (it runs on its own connection to :memory: and closes),
-    # then for the `conn` in this fixture, we need to run the schema creation again.
-    # This is getting complicated. The example test snippet's comment about this was very prescient.
-
-    # Simplification: Assume initialize_database() is robust enough or has been adapted for testing
-    # to initialize the schema on the connection that will be used by tests.
-    # This fixture will provide a connection, and assume schema is on it.
-
-    # Call initialize_database here to set up the schema on the MOCK_DB_PATH.
-    # This function (from init_schema) will create its own connection to MOCK_DB_PATH,
-    # set up schema, and close it. For a true :memory: DB, this state is lost.
-    # To make :memory: state persist for the 'conn' of this fixture,
-    # `initialize_database` would need to accept `conn` as a parameter.
-    #
-    # The most pragmatic way without altering init_schema.py is to use a named temp file for DB.
-    # Let's switch MOCK_DB_PATH to a file for test session.
-
-    # This part is tricky. For true isolation with :memory:, each test needs its own.
-    # If we want a shared in-memory DB for a session, specific URI needed.
-    # Let's use a unique :memory: DB for each test function by calling initialize_database inside.
-
-    _initialize_database_for_test(conn) # Helper to run schema init on THIS connection
-
-    global TEST_PRODUCT_ID
-    if TEST_PRODUCT_ID is None: # Add a mock product once per session (or per function if needed)
-        product_data = {"product_name": "Test Product", "product_code": TEST_PRODUCT_CODE, "base_unit_price": 10.0}
-        add_prod_result = products_crud.add_product(product_data, conn=conn)
-        assert add_prod_result['success'], f"Failed to add test product: {add_prod_result.get('error')}"
-        TEST_PRODUCT_ID = add_prod_result['id']
-        # print(f"Created test product with ID: {TEST_PRODUCT_ID}") # For debugging tests
-
-    yield conn
-    conn.close()
-
-def _initialize_database_for_test(conn: sqlite3.Connection):
+@pytest.fixture()
+def db_conn(migrated_sqlite):
     """
-    Manually run main schema creation steps on the provided connection.
-    This is a simplified version of init_schema.initialize_database.
-    Needed because the original initialize_database uses its own connection,
-    which doesn't work well with a passed :memory: connection for tests.
-    """
-    cursor = conn.cursor()
-    # Add essential tables for these tests
-    # Users (minimal for created_by_user_id if FKs are on, though ItemLocations doesn't have it)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS Users (
-        user_id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, salt TEXT NOT NULL,
-        email TEXT NOT NULL UNIQUE, role TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )""")
-    # InternalStockItems (replaces Products for these tests)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS InternalStockItems (
-        item_id TEXT PRIMARY KEY,
-        item_name TEXT NOT NULL,
-        item_code TEXT UNIQUE,
-        description TEXT,
-        category TEXT,
-        manufacturer TEXT,
-        supplier TEXT,
-        unit_of_measure TEXT,
-        current_stock_level INTEGER DEFAULT 0,
-        custom_fields TEXT,
-        is_deleted INTEGER DEFAULT 0,
-        deleted_at TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )""")
-    # ItemLocations
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS ItemLocations (
-        location_id TEXT PRIMARY KEY,
-        location_name TEXT NOT NULL,
-        parent_location_id TEXT,
-        location_type TEXT,
-        description TEXT,
-        visual_coordinates TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (parent_location_id) REFERENCES ItemLocations(location_id) ON DELETE SET NULL
-    )""")
-    # ItemStorageLocations (replaces ProductStorageLocations)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS ItemStorageLocations (
-        item_storage_location_id TEXT PRIMARY KEY,
-        item_id TEXT NOT NULL,
-        location_id TEXT NOT NULL,
-        quantity INTEGER,
-        notes TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (item_id) REFERENCES InternalStockItems(item_id) ON DELETE CASCADE,
-        FOREIGN KEY (location_id) REFERENCES ItemLocations(location_id) ON DELETE CASCADE,
-        UNIQUE (item_id, location_id)
-    )""")
-    conn.commit()
+    A migrated connection holding one internal stock item.
 
-    # Add a mock internal stock item for testing links
+    ``item_storage_locations.item_id`` is a real foreign key to
+    ``internal_stock_items.item_id``, so the item must exist before a link can
+    point at it. The item is created through the CRUD under test's sibling
+    module, which is also how the GUI creates it.
+    """
+    result = internal_stock_items_crud.add_item(
+        {"item_name": "Test Stock Item", "item_code": TEST_ITEM_CODE, "unit_of_measure": "pcs"},
+        conn=migrated_sqlite,
+    )
+    assert result["success"], f"Failed to seed test item: {result.get('error')}"
+
     global TEST_ITEM_ID
-    # Ensure TEST_ITEM_ID is reset for each test function due to function-scoped fixture
-    item_data = {"item_name": "Test Stock Item", "item_code": TEST_ITEM_CODE, "unit_of_measure": "pcs"}
-    # Use the actual add_item function from the crud module being tested elsewhere
-    add_item_result = internal_stock_items_crud.add_item(item_data, conn=conn)
-    assert add_item_result['success'], f"Failed to add test item: {add_item_result.get('error')}"
-    TEST_ITEM_ID = add_item_result['id']
+    TEST_ITEM_ID = result["id"]
+    return migrated_sqlite
 
-    yield conn
-    conn.close()
 
-def _initialize_database_for_test(conn: sqlite3.Connection):
-    """
-    Manually run main schema creation steps on the provided connection.
-    This is a simplified version of init_schema.initialize_database.
-    Needed because the original initialize_database uses its own connection,
-    which doesn't work well with a passed :memory: connection for tests.
-    """
-    cursor = conn.cursor()
-    # Users (minimal for created_by_user_id if FKs are on, though ItemLocations doesn't have it)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS Users (
-        user_id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, salt TEXT NOT NULL,
-        email TEXT NOT NULL UNIQUE, role TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )""")
-    # InternalStockItems (replaces Products for these tests)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS InternalStockItems (
-        item_id TEXT PRIMARY KEY,
-        item_name TEXT NOT NULL,
-        item_code TEXT UNIQUE,
-        description TEXT,
-        category TEXT,
-        manufacturer TEXT,
-        supplier TEXT,
-        unit_of_measure TEXT,
-        current_stock_level INTEGER DEFAULT 0,
-        custom_fields TEXT,
-        is_deleted INTEGER DEFAULT 0,
-        deleted_at TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-    )""")
-    # ItemLocations
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS ItemLocations (
-        location_id TEXT PRIMARY KEY,
-        location_name TEXT NOT NULL,
-        parent_location_id TEXT,
-        location_type TEXT,
-        description TEXT,
-        visual_coordinates TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (parent_location_id) REFERENCES ItemLocations(location_id) ON DELETE SET NULL
-    )""")
-    # ItemStorageLocations (replaces ProductStorageLocations)
-    cursor.execute("""
-    CREATE TABLE IF NOT EXISTS ItemStorageLocations (
-        item_storage_location_id TEXT PRIMARY KEY,
-        item_id TEXT NOT NULL,
-        location_id TEXT NOT NULL,
-        quantity INTEGER,
-        notes TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (item_id) REFERENCES InternalStockItems(item_id) ON DELETE CASCADE,
-        FOREIGN KEY (location_id) REFERENCES ItemLocations(location_id) ON DELETE CASCADE,
-        UNIQUE (item_id, location_id)
-    )""")
-    conn.commit()
+# The tests reference ``TEST_ITEM_ID`` as a module-level name (they were written
+# that way), so it is a plain global set by the fixture rather than a fixture of
+# its own — a fixture with that name would shadow the global and the tests would
+# receive the fixture function object instead of the id.
+TEST_ITEM_ID = None
 
 
 # --- ItemLocations Tests ---

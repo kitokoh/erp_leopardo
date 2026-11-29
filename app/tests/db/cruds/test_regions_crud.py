@@ -1,66 +1,65 @@
-import unittest
-import sqlite3
+"""
+Tests for ``app/db/cruds/misc/regions_crud.py``.
+
+The previous version called ``initialize_database(mock_app_config)`` with a
+plain dict and then opened a *second* ``sqlite3.connect(":memory:")`` — a
+different, empty database from the one the schema was created in. It also
+called ``countries_crud.add_country("Testlandia", conn=...)`` positionally,
+while the real signature is ``add_country(data: dict, conn=...)``.
+
+These tests run against a real, migrated SQLite database (Alembic head) and use
+the real signatures.
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/db/cruds/test_regions_crud.py -q
+"""
+
 import os
+import sqlite3
+import tempfile
+import unittest
+
 from app.db.cruds.misc import regions_crud
-from app.db.cruds.misc import locations_crud as countries_crud
-from app.db.init_schema import initialize_database # To set up in-memory DB
+from app.tests.db.alembic_db import migrate
 
-# Use a consistent in-memory database for tests
-TEST_DB_PATH = ":memory:"
-
-# Mock app_config for initialize_database
-mock_app_config = {
-    "database_path": TEST_DB_PATH,
-    # Add other necessary config keys if initialize_database expects them
-}
 
 class TestRegionsCRUD(unittest.TestCase):
     conn = None
 
     @classmethod
     def setUpClass(cls):
-        """Set up an in-memory SQLite database for all tests in this class."""
-        # Initialize the schema
-        initialize_database(mock_app_config)
-        # Note: initialize_database now handles its own connection for schema setup.
-        # We'll establish a new connection for test operations.
-        cls.conn = sqlite3.connect(TEST_DB_PATH)
-        cls.conn.row_factory = sqlite3.Row # Important for dict-like row access
+        """One migrated database for the whole class."""
+        cls._tmpdir = tempfile.mkdtemp()
+        db_path = os.path.join(cls._tmpdir, "test.db")
+        migrate(db_path)
 
-        # Seed a country for testing regions
-        # Assuming countries_crud.add_country returns the ID or a dict with 'country_id'
-        country_data = countries_crud.add_country("Testlandia", conn=cls.conn)
-        if isinstance(country_data, dict) and 'country_id' in country_data:
-            cls.test_country_id = country_data['country_id']
-        elif isinstance(country_data, int): # If add_country returns just the ID
-             cls.test_country_id = country_data
-        else:
-            raise Exception("Failed to seed test country for regions CRUD tests.")
+        cls.conn = sqlite3.connect(db_path)
+        cls.conn.row_factory = sqlite3.Row
+        cls.conn.execute("PRAGMA foreign_keys = ON;")
 
-        # Ensure commit if add_country doesn't auto-commit (it should via _manage_conn)
-        # cls.conn.commit() # Not needed if CRUD methods commit via decorator
-
+        # The country is seeded with plain SQL: ``locations_crud`` speaks
+        # SQLAlchemy (``Session.add``) while ``regions_crud`` speaks the DB-API,
+        # so the two cannot share one connection object.
+        cursor = cls.conn.execute(
+            "INSERT INTO countries (country_name, iso_a2_code) VALUES (?, ?)",
+            ("Testlandia", "TL"),
+        )
+        cls.conn.commit()
+        cls.test_country_id = cursor.lastrowid
+        if cls.test_country_id is None:
+            raise RuntimeError("Failed to seed test country for regions CRUD tests.")
 
     @classmethod
     def tearDownClass(cls):
-        """Close the database connection after all tests."""
         if cls.conn:
             cls.conn.close()
+        import shutil
+        shutil.rmtree(cls._tmpdir, ignore_errors=True)
 
     def setUp(self):
-        """Ensure each test starts with a clean slate if necessary, or use setUpClass."""
-        # For in-memory, schema is set up once. Data added per test might need cleanup
-        # or be designed to be independent. For now, we rely on setUpClass for schema
-        # and data added there.
         pass
 
     def tearDown(self):
-        """Clean up after each test if data was added that needs removal."""
-        # Example: If tests add regions that conflict, delete them here.
-        # For now, assuming tests are either independent or cleanup is handled by recreating DB.
-        # Since it's :memory:, it's fresh per setUpClass connection usually.
-        # However, if using the same cls.conn, manual cleanup might be needed.
-        # Let's assume _manage_conn handles commits/rollbacks properly within CRUD methods.
         pass
 
     def test_01_add_region(self):

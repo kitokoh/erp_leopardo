@@ -46,14 +46,15 @@ def create_dummy_employee(db: Session, suffix: str = "") -> Employee:
     return emp
 
 def create_dummy_user(db: Session, suffix: str = "") -> User:
+    # The real ``users`` table (Alembic head) has ``user_id`` as primary key and
+    # ``hashed_password``; there is no ``id``, ``password_hash``, ``salt`` or
+    # ``role`` column — the role is a foreign key to ``roles``.
     user = User(
-        id=f"user-doc-uuid-{suffix}" if suffix else "user-doc-uuid",
+        user_id=f"user-doc-uuid-{suffix}" if suffix else "user-doc-uuid",
         username=f"docuser{suffix}",
         email=f"docuser{suffix}@example.com",
-        password_hash="hashed_password",
-        salt="salt",
-        role="employee", # Or "admin" if uploader role matters
-        is_active=True
+        hashed_password="hashed_password",
+        is_active=True,
     )
     db.add(user)
     db.commit()
@@ -117,7 +118,7 @@ def test_delete_document_category(db_session: Session):
     uploader = create_dummy_user(db_session, "dc_uploader")
     doc_meta = EmployeeDocumentCreate(employee_id=emp.id, document_category_id=cat_to_delete.id)
     employee_documents_crud.create_employee_document(
-        db_session, doc_meta, "testfile.pdf", "/path/to/file", "application/pdf", 1024, uploader.id
+        db_session, doc_meta, "testfile.pdf", "/path/to/file", "application/pdf", 1024, uploader.user_id
     )
 
     # Deleting category - behavior depends on FK constraints / cascades (ON DELETE SET NULL)
@@ -157,7 +158,7 @@ def test_create_employee_document(db_session: Session, setup_doc_data):
     file_size = 102400 #bytes
 
     created_doc = employee_documents_crud.create_employee_document(
-        db_session, doc_metadata, file_name, file_path, file_type, file_size, uploader.id
+        db_session, doc_metadata, file_name, file_path, file_type, file_size, uploader.user_id
     )
     assert created_doc.id is not None
     assert created_doc.employee_id == employee.id
@@ -167,14 +168,14 @@ def test_create_employee_document(db_session: Session, setup_doc_data):
     assert created_doc.file_path_or_key == file_path
     assert created_doc.file_type == file_type
     assert created_doc.file_size == file_size
-    assert created_doc.uploaded_by_id == uploader.id
+    assert created_doc.uploaded_by_id == uploader.user_id
     assert created_doc.uploaded_at is not None
 
 def test_get_employee_document(db_session: Session, setup_doc_data):
     employee, uploader, category = setup_doc_data
     doc_meta = EmployeeDocumentCreate(employee_id=employee.id, document_category_id=category.id)
     created_doc = employee_documents_crud.create_employee_document(
-        db_session, doc_meta, "id_card.jpg", "/path/id.jpg", "image/jpeg", 51200, uploader.id
+        db_session, doc_meta, "id_card.jpg", "/path/id.jpg", "image/jpeg", 51200, uploader.user_id
     )
 
     retrieved_doc = employee_documents_crud.get_employee_document(db_session, created_doc.id)
@@ -189,11 +190,11 @@ def test_get_employee_documents_for_employee(db_session: Session, setup_doc_data
     category2 = create_dummy_document_category(db_session, "edoc_cat2")
 
     doc_meta1 = EmployeeDocumentCreate(employee_id=employee.id, document_category_id=category1.id)
-    employee_documents_crud.create_employee_document(db_session, doc_meta1, "doc1.pdf", "/p/1", "app/pdf", 1, uploader.id)
+    employee_documents_crud.create_employee_document(db_session, doc_meta1, "doc1.pdf", "/p/1", "app/pdf", 1, uploader.user_id)
     doc_meta2 = EmployeeDocumentCreate(employee_id=employee.id, document_category_id=category2.id)
-    employee_documents_crud.create_employee_document(db_session, doc_meta2, "doc2.txt", "/p/2", "text/plain", 2, uploader.id)
+    employee_documents_crud.create_employee_document(db_session, doc_meta2, "doc2.txt", "/p/2", "text/plain", 2, uploader.user_id)
     doc_meta3 = EmployeeDocumentCreate(employee_id=employee.id, document_category_id=category1.id) # Another in category1
-    employee_documents_crud.create_employee_document(db_session, doc_meta3, "doc3.pdf", "/p/3", "app/pdf", 3, uploader.id)
+    employee_documents_crud.create_employee_document(db_session, doc_meta3, "doc3.pdf", "/p/3", "app/pdf", 3, uploader.user_id)
 
     # Get all for employee
     all_docs = employee_documents_crud.get_employee_documents_for_employee(db_session, employee.id)
@@ -213,7 +214,7 @@ def test_update_employee_document(db_session: Session, setup_doc_data):
     category2 = create_dummy_document_category(db_session, "edoc_cat_upd")
     doc_meta = EmployeeDocumentCreate(employee_id=employee.id, document_category_id=category1.id, description="Initial Desc")
     created_doc = employee_documents_crud.create_employee_document(
-        db_session, doc_meta, "contract.doc", "/p/contract.doc", "app/doc", 123, uploader.id
+        db_session, doc_meta, "contract.doc", "/p/contract.doc", "app/doc", 123, uploader.user_id
     )
 
     update_payload = EmployeeDocumentUpdate(description="Updated Contract Description", document_category_id=category2.id)
@@ -231,7 +232,7 @@ def test_delete_employee_document(db_session: Session, setup_doc_data):
     employee, uploader, category = setup_doc_data
     doc_meta = EmployeeDocumentCreate(employee_id=employee.id, document_category_id=category.id)
     created_doc = employee_documents_crud.create_employee_document(
-        db_session, doc_meta, "to_delete.txt", "/p/del.txt", "text/plain", 10, uploader.id
+        db_session, doc_meta, "to_delete.txt", "/p/del.txt", "text/plain", 10, uploader.user_id
     )
     doc_id = created_doc.id
 

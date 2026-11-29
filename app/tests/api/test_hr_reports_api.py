@@ -57,7 +57,7 @@ def mock_user_factory() -> Callable[[str, str], UserInDB]:
 def create_test_user_in_db(test_db_session: Session) -> Callable[[str, str], User]:
     def _create_user(user_id: str, role: str) -> User:
         # Simplified User creation for testing
-        user = User(id=user_id, username=f"db_user_{user_id}", email=f"db_{user_id}@example.com", role=role, password_hash="test", salt="test", is_active=True)
+        user = User(user_id=user_id, username=f"db_user_{user_id}", email=f"db_{user_id}@example.com", hashed_password="test", is_active=True)
         test_db_session.add(user)
         test_db_session.commit()
         test_db_session.refresh(user)
@@ -67,7 +67,7 @@ def create_test_user_in_db(test_db_session: Session) -> Callable[[str, str], Use
 @pytest.fixture
 def create_test_employee_in_db(test_db_session: Session) -> Callable[[str, str, Optional[str], date], Employee]:
     def _create_employee(emp_id: str, name_suffix: str, department: Optional[str], start_date: date) -> Employee:
-        from api.models import EmployeeCreate # Ensure EmployeeCreate is available if needed by CRUD
+        from app.api.models import EmployeeCreate # Ensure EmployeeCreate is available if needed by CRUD
         # Using direct model for simplicity here if EmployeeCreate isn't strictly needed or adds complexity
         emp = Employee(id=emp_id, first_name=f"Emp{name_suffix}", last_name="Test",
                        email=f"emp_hr_api{name_suffix}@example.com",
@@ -97,14 +97,14 @@ def client(test_db_session: Session) -> Generator[TestClient, None, None]:
 @pytest.fixture
 def hr_user_setup(test_db_session: Session, mock_user_factory: Callable, create_test_user_in_db, create_test_employee_in_db):
     hr_db_user = create_test_user_in_db("hr_rep_uid", "hr_manager")
-    create_test_employee_in_db(hr_db_user.id, "_hr_rep", "HR", date(2019,1,1)) # Ensure HR user is also an employee if needed
-    return mock_user_factory(hr_db_user.id, "hr_manager")
+    create_test_employee_in_db(hr_db_user.user_id, "_hr_rep", "HR", date(2019,1,1)) # Ensure HR user is also an employee if needed
+    return mock_user_factory(hr_db_user.user_id, "hr_manager")
 
 @pytest.fixture
 def employee_user_setup(test_db_session: Session, mock_user_factory: Callable, create_test_user_in_db, create_test_employee_in_db):
     emp_db_user = create_test_user_in_db("emp_rep_uid", "employee")
-    create_test_employee_in_db(emp_db_user.id, "_emp_rep", "Tech", date(2020,1,1))
-    return mock_user_factory(emp_db_user.id, "employee")
+    create_test_employee_in_db(emp_db_user.user_id, "_emp_rep", "Tech", date(2020,1,1))
+    return mock_user_factory(emp_db_user.user_id, "employee")
 
 
 # --- Tests for Headcount Report ---
@@ -218,14 +218,14 @@ def setup_api_leave_data(test_db_session: Session, hr_user_setup, create_test_em
     lt_sick = leave_crud.create_leave_type(test_db_session, LeaveTypeCreate(name="Sick Days API"))
 
     # Create dummy user for approving requests
-    approver = User(id="approver_api_uid", username="approver_api", email="approver_api@example.com", role="manager", password_hash="h", salt="s")
+    approver = User(user_id="approver_api_uid", username="approver_api", email="approver_api@example.com", hashed_password="h")
     test_db_session.add(approver)
     test_db_session.commit()
 
     # Approved Vacation
     lr1_data = LeaveRequestCreate(leave_type_id=lt_vac.id, start_date=date(2023,1,5), end_date=date(2023,1,6), num_days=2.0)
     lr1 = leave_crud.create_leave_request(test_db_session, emp1.id, lr1_data)
-    leave_crud.update_leave_request_status(test_db_session, lr1.id, LeaveRequestStatusEnum.APPROVED, approver.id)
+    leave_crud.update_leave_request_status(test_db_session, lr1.id, LeaveRequestStatusEnum.APPROVED, approver.user_id)
     # Pending Sick
     lr2_data = LeaveRequestCreate(leave_type_id=lt_sick.id, start_date=date(2023,3,5), end_date=date(2023,3,5), num_days=1.0)
     leave_crud.create_leave_request(test_db_session, emp1.id, lr2_data)

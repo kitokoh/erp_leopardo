@@ -305,13 +305,29 @@ def test_read_unknown_proforma_returns_404(client):
     assert response.json()["detail"]["code"] == "proforma_not_found"
 
 
-def test_pdf_of_a_proforma_without_pdf_returns_404(client):
+def test_pdf_of_a_proforma_without_stored_copy_is_rendered_on_demand(client):
+    """A proforma with no stored copy must still download as a real PDF.
+
+    The stored copy only exists when the client has a storage folder
+    configured, so on a fresh install every proforma has none. Answering 404
+    there made the PDF feature unusable; the route now renders on demand with
+    the same renderer the creation path uses.
+    """
     created = _create_proforma(client).json()
     if created.get("proforma_pdf_url"):
-        pytest.skip("A PDF was generated for this proforma")
+        pytest.skip("A PDF was generated and stored for this proforma")
+
     response = client.get(f"/api/proformas/{created['id']}/pdf")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.content.startswith(b"%PDF-")
+    assert len(response.content) > 5_000
+
+
+def test_pdf_of_an_unknown_proforma_returns_404(client):
+    response = client.get(f"/api/proformas/{uuid.uuid4()}/pdf")
     assert response.status_code == 404
-    assert response.json()["detail"]["code"] == "proforma_pdf_missing"
+    assert response.json()["detail"]["code"] == "proforma_not_found"
 
 
 # --------------------------------------------------------------------------- #

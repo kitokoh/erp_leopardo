@@ -37,7 +37,7 @@ from app.db.session_manager import session_manager
 from app.db.cruds.users import users_crud
 
 @pytest.fixture(scope="session")
-def db_session() -> Session:
+def _session_db() -> Session:
     """
     A clean test database for the whole session.
 
@@ -72,21 +72,44 @@ def db_session() -> Session:
         if os.path.exists(db_path):
             os.remove(db_path)
 
+@pytest.fixture()
+def db_session(_session_db: Session) -> Session:
+    """
+    The shared test database, exposed under the name the tests already use.
+
+    Why this indirection
+    --------------------
+    ``setup_test_user`` below is session-scoped and autouse, so it must depend on
+    a session-scoped fixture. It used to depend on ``db_session`` by name \u2014 and
+    six test modules redefine ``db_session`` locally as a *function*-scoped
+    fixture. Pytest resolves a fixture by name, so those modules made the
+    session-scoped fixture request a function-scoped one and every test in them
+    died at setup with ``ScopeMismatch`` (61 errors), before a single assertion
+    ran.
+
+    The session-scoped database now has a private name (``_session_db``) that no
+    test module overrides, and ``db_session`` is a thin function-scoped view of
+    it. A module that still defines its own ``db_session`` keeps working exactly
+    as before; a module that does not gets the shared database.
+    """
+    return _session_db
+
+
 from app.utils.auth import hash_password as util_hash_password
 
 from app.db.cruds.users import roles_crud
 
 @pytest.fixture(scope="session", autouse=True)
-def setup_test_user(db_session: Session):
-    role = roles_crud.get_role_by_name(db_session, "Administrator")
+def setup_test_user(_session_db: Session):
+    role = roles_crud.get_role_by_name(_session_db, "Administrator")
     if not role:
-        role = roles_crud.add_role(db_session, "Administrator", "Administrator role")
+        role = roles_crud.add_role(_session_db, "Administrator", "Administrator role")
 
-    user = users_crud.get_user_by_username(db_session, CONFIG['default_admin_username'])
+    user = users_crud.get_user_by_username(_session_db, CONFIG['default_admin_username'])
     if not user:
         hashed_password = util_hash_password(CONFIG['default_admin_password'])
         users_crud.add_user(
-            db=db_session,
+            db=_session_db,
             username=CONFIG['default_admin_username'],
             password=CONFIG['default_admin_password'],
             role_id=role.role_id,

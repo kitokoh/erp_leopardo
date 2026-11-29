@@ -88,7 +88,7 @@ async def create_product_api(
     if db_product_id is None: # Should ideally not happen if success is true
         raise HTTPException(status_code=500, detail="Product creation succeeded but no ID was returned.")
 
-    created_product = products_crud.get_product_by_id(id=db_product_id)
+    created_product = products_crud.get_product_by_id(product_id=db_product_id)
     if not created_product:
         raise HTTPException(status_code=500, detail="Product created but could not be retrieved.") # Should not happen
     return format_product_response(created_product, request)
@@ -100,7 +100,7 @@ async def get_product_api(
     product_id: int = Path(..., description="The ID of the product to retrieve"),
     current_user: UserInDB = Depends(get_current_active_user) # Optional auth
 ):
-    db_product = products_crud.get_product_by_id(id=product_id)
+    db_product = products_crud.get_product_by_id(product_id=product_id)
     if db_product is None:
         raise HTTPException(status_code=404, detail="Product not found")
     return format_product_response(db_product, request)
@@ -170,23 +170,31 @@ async def update_product_api(
     if not update_data:
         raise HTTPException(status_code=400, detail="No update data provided.")
 
-    update_result = products_crud.update_product(product_id=product_id, data=update_data) # Updated CRUD returns a dict
+    # ``update_product`` returns a bool (True when a row was changed), which is
+    # what the GUI callers rely on. The API used to call ``.get('success')`` on
+    # it and raised ``AttributeError: 'bool' object has no attribute 'get'`` on
+    # every PUT.
+    updated = products_crud.update_product(product_id=product_id, update_data=update_data)
 
-    if not update_result.get('success'):
-        error_detail = update_result.get('error', "Failed to update product.")
-        # Check if product exists, as update_product might fail for other reasons
-        existing_product_check = products_crud.get_product_by_id(id=product_id) # Check if it was a "not found"
-        if not existing_product_check: # Product truly does not exist
+    if not updated:
+        # Distinguish "no such product" (404) from "nothing to change" (200).
+        existing_product_check = products_crud.get_product_by_id(product_id=product_id)
+        if not existing_product_check:
             raise HTTPException(status_code=404, detail="Product not found, cannot update.")
-        # Product exists, but update failed for other reason (e.g. db error, constraint)
-        raise HTTPException(status_code=400, detail=error_detail) # Use 400 for bad data / constraint issues
+        # The product exists: either the payload matched the stored values, or
+        # the write failed. Re-read and return the current state; a genuine
+        # database error is logged by the CRUD.
+        current = products_crud.get_product_by_id(product_id=product_id)
+        if current:
+            return format_product_response(current, request)
+        raise HTTPException(status_code=400, detail="Failed to update product.")
 
     # If success is true, but updated_count is 0, it means the data sent was identical to existing data.
     # Still, we should fetch and return the product.
     # if update_result.get('updated_count', 0) == 0:
     #     pass # Not necessarily an error, could be no change in data.
 
-    updated_product = products_crud.get_product_by_id(id=product_id)
+    updated_product = products_crud.get_product_by_id(product_id=product_id)
     if not updated_product:
          # This should not happen if update was successful.
          raise HTTPException(status_code=404, detail="Product not found after update attempt.")
@@ -201,7 +209,7 @@ async def delete_product_api(
     # Consider implications: what happens to linked media items?
     # The DB schema for ProductMediaLinks has ON DELETE CASCADE for product_id,
     # so links will be auto-deleted. MediaItems themselves are not deleted.
-    existing_product = products_crud.get_product_by_id(id=product_id, include_deleted=True) # Check if product exists (even if soft-deleted)
+    existing_product = products_crud.get_product_by_id(product_id=product_id, include_deleted=True) # Check if product exists (even if soft-deleted)
     if not existing_product:
         raise HTTPException(status_code=404, detail="Product not found")
 
@@ -230,7 +238,7 @@ async def link_media_to_product_api(
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     # Check if product exists
-    db_product = products_crud.get_product_by_id(id=product_id)
+    db_product = products_crud.get_product_by_id(product_id=product_id)
     if not db_product:
         raise HTTPException(status_code=404, detail="Product not found")
 
@@ -345,7 +353,7 @@ async def reorder_product_media_links_api(
     current_user: UserInDB = Depends(get_current_active_user)
 ):
     # Check if product exists
-    db_product = products_crud.get_product_by_id(id=product_id)
+    db_product = products_crud.get_product_by_id(product_id=product_id)
     if not db_product:
         raise HTTPException(status_code=404, detail="Product not found")
 

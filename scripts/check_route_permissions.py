@@ -65,6 +65,14 @@ def _iter_api_routes(routes):
     Walking ``app.routes`` alone therefore finds nothing and the check would pass
     vacuously — which is exactly the kind of false green this script exists to
     prevent.
+
+    A router that includes another router (``app/api/production/router.py``
+    includes seven sub-routers, ``recruitment.py`` five) nests one level deeper:
+    its candidates are themselves ``_IncludedRouter`` objects, not routes. The
+    walk therefore recurses into any candidate that is not a route but still
+    exposes ``effective_candidates``. Without that recursion the production
+    module (29 routes) and recruitment (41) were never examined, and the script
+    reported "194 gated, 0 ungated" while 70 routes had never been looked at.
     """
     for route in routes:
         if isinstance(route, APIRoute):
@@ -83,6 +91,10 @@ def _iter_api_routes(routes):
                 # ``_EffectiveRouteContext``: same public surface we need.
                 if hasattr(candidate, "dependant") and hasattr(candidate, "path"):
                     yield candidate
+                    continue
+                # A nested included router: descend into it.
+                if callable(getattr(candidate, "effective_candidates", None)):
+                    yield from _iter_api_routes([candidate])
 
 
 def main() -> int:

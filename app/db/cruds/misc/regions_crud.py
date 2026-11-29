@@ -69,7 +69,7 @@ class RegionsCRUD(GenericCRUD):
         Returns:
             dict | None: A dictionary representing the region if found, otherwise None.
         """
-        return self._get_by_id(region_id, conn)
+        return self.get_by_id(self.table_name, self.primary_key, region_id, conn=conn)
 
     @_manage_conn
     def get_region_by_name_and_country_id(self, region_name: str, country_id: int, conn: sqlite3.Connection = None) -> dict | None:
@@ -126,7 +126,7 @@ class RegionsCRUD(GenericCRUD):
         Returns:
             list[dict]: A list of all region records.
         """
-        return self._get_all(conn=conn, order_by="country_id, region_name")
+        return self.get_all(self.table_name, conn=conn, order_by="country_id, region_name")
 
     @_manage_conn
     def update_region(self, region_id: int, data: dict, conn: sqlite3.Connection = None) -> bool:
@@ -158,7 +158,7 @@ class RegionsCRUD(GenericCRUD):
 
         update_fields['updated_at'] = datetime.utcnow().isoformat() + "Z"
 
-        return self._update(region_id, update_fields, conn=conn)
+        return self.update(region_id, update_fields, conn=conn, table_name=self.table_name, id_column=self.primary_key)
 
     @_manage_conn
     def delete_region(self, region_id: int, conn: sqlite3.Connection = None) -> bool:
@@ -174,7 +174,7 @@ class RegionsCRUD(GenericCRUD):
         Returns:
             bool: True if deletion was successful, False otherwise.
         """
-        return self._delete(region_id, conn=conn)
+        return self.delete_by_id(self.table_name, self.primary_key, region_id, conn=conn)
 
     @_manage_conn
     def get_or_add_region(self, region_name: str, country_id: int, conn: sqlite3.Connection = None) -> dict | None:
