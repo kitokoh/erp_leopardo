@@ -37,9 +37,9 @@ ALL_MOCK_DB_STATUSES = [
 ]
 
 # Patch status_settings_crud, clients_crud, and commandes_crud at the module level where status_service imports them
-@patch('status_manager.status_service.status_settings_crud', autospec=True)
-@patch('status_manager.status_service.clients_crud', autospec=True) # Not directly used yet, but for future is_status_in_use expansion
-@patch('status_manager.status_service.commandes_crud', autospec=True) # Not directly used yet, but for future is_status_in_use expansion
+@patch('app.status_manager.status_service.status_settings_crud', autospec=True)
+@patch('app.status_manager.status_service.clients_crud', autospec=True) # Not directly used yet, but for future is_status_in_use expansion
+@patch('app.status_manager.status_service.commandes_crud', autospec=True) # Not directly used yet, but for future is_status_in_use expansion
 class TestStatusService(unittest.TestCase):
 
     def test_get_status_by_id(self, mock_commandes_crud, mock_clients_crud, mock_ssc):
@@ -72,7 +72,7 @@ class TestStatusService(unittest.TestCase):
 
         statuses = status_service.get_statuses_by_type(StatusType.CLIENT)
 
-        mock_ssc.get_all_status_settings.assert_called_once_with(type_filter="Client")
+        mock_ssc.get_all_status_settings.assert_called_once_with(type_filter="Client", conn=None)
         self.assertEqual(len(statuses), 2)
         self.assertTrue(all(isinstance(s, Status) for s in statuses))
         self.assertEqual(statuses[0].name, "Prospect")
@@ -83,7 +83,7 @@ class TestStatusService(unittest.TestCase):
 
         statuses = status_service.get_statuses_by_type(StatusType.COMMANDE, type_filter_string="Commande")
 
-        mock_ssc.get_all_status_settings.assert_called_once_with(type_filter="Commande")
+        mock_ssc.get_all_status_settings.assert_called_once_with(type_filter="Commande", conn=None)
         self.assertEqual(len(statuses), 1)
         self.assertEqual(statuses[0].name, "Brouillon")
 
@@ -239,7 +239,7 @@ class TestStatusService(unittest.TestCase):
         self.assertIsNotNone(default_active_status)
         self.assertEqual(default_active_status.name, "Actif")
 
-        mock_ssc.get_all_status_settings.assert_any_call(type_filter="Client")
+        mock_ssc.get_all_status_settings.assert_any_call(type_filter="Client", conn=None)
 
 
     def test_get_default_status_for_client_creation(self, mock_commandes_crud, mock_clients_crud, mock_ssc):
@@ -273,7 +273,7 @@ class TestStatusService(unittest.TestCase):
         status = status_service.get_default_status_for_commande_creation()
         self.assertIsNotNone(status)
         self.assertEqual(status.name, "Brouillon")
-        mock_ssc.get_all_status_settings.assert_called_with(type_filter="Commande")
+        mock_ssc.get_all_status_settings.assert_called_with(type_filter="Commande", conn=None)
 
 
     def test_get_archived_status_for_client(self, mock_commandes_crud, mock_clients_crud, mock_ssc):

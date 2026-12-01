@@ -1,5 +1,6 @@
 from typing import List, Optional
 from datetime import datetime, date
+import logging
 import sqlite3 # Added for exception handling in endpoints
 
 from pydantic import BaseModel, ConfigDict
@@ -11,14 +12,22 @@ import os
 
 # Assuming these imports are valid for the project structure
 from app.db.cruds.misc import company_assets_crud
-from app.db.cruds.misc import asset_assignments_crud
-from app.db.cruds.misc import asset_media_links_crud
+# ``asset_assignments_crud`` and ``asset_media_links_crud`` are *instances* of
+# their CRUD classes, not modules. Importing the module and calling
+# ``asset_assignments_crud.add_assignment(...)`` raised
+# ``AttributeError: module ... has no attribute 'add_assignment'`` on every
+# assignment and media-link route — the whole assignment/media half of the
+# assets API returned 500.
+from app.db.cruds.misc.asset_assignments_crud import asset_assignments_crud
+from app.db.cruds.misc.asset_media_links_crud import asset_media_links_crud
 # from ..db.cruds.media_items_crud import media_items_crud # Assuming this might exist for validating media_item_id
 from .models import UserInDB # Corrected import
 from .auth import get_current_active_user
 from app.security.access import require_module_read, require_module_write
 from app.media_manager import operations as media_manager_operations # Assumed import
 from fastapi import UploadFile, File, Form
+
+logger = logging.getLogger(__name__)
 
 
 # Initialize API Router
@@ -358,16 +367,21 @@ async def create_asset_assignment(
     assignment_data = assignment_in.model_dump(exclude_unset=True)
     try:
         assignment_id = asset_assignments_crud.add_assignment(assignment_data)
-        if not assignment_id:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create assignment due to invalid data.")
     except sqlite3.IntegrityError as e:
         # This typically means FK constraint failed if asset_id or personnel_id are invalid despite checks,
         # or other DB integrity rules.
         # logger.error(f"Integrity error creating assignment: {e}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Failed to create assignment due to data conflict (e.g., invalid asset or personnel ID).")
     except Exception as e:
-        # logger.error(f"Unexpected error creating assignment: {e}", exc_info=True)
+        logger.error(f"Unexpected error creating assignment: {e}", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="An unexpected error occurred.")
+
+    # Raised OUTSIDE the try: an HTTPException is an Exception, so raising it
+    # inside the block above had it caught by the broad ``except Exception`` and
+    # rewritten as a 500 — a rejected payload reported "unexpected error"
+    # instead of the 400 that says what is wrong.
+    if not assignment_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Failed to create assignment due to invalid data.")
 
     created_assignment_db = asset_assignments_crud.get_assignment_by_id(assignment_id)
     if not created_assignment_db:

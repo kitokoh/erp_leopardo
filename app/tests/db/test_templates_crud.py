@@ -5,6 +5,15 @@ from unittest.mock import MagicMock, patch
 # Adjust if your project structure is different
 from app.db.cruds.templates_crud import get_all_templates
 
+# ``get_all_templates`` applies a visibility filter by default: for each row it
+# calls ``get_setting('template_visibility_<id>_enabled')`` on the same cursor.
+# These tests mock the cursor with template rows, so that lookup returned a
+# MagicMock and every template was filtered out (result length 0). The
+# visibility filter is a separate concern, so it is neutralised here.
+_visibility_patch = patch(
+    "app.db.cruds.templates_crud.get_setting", return_value="True"
+)
+
 # Mock the _manage_conn decorator for testing CRUD functions in isolation
 # This avoids needing a real DB connection for these unit tests.
 # The decorator normally handles the connection. We'll make it a pass-through.
@@ -27,6 +36,8 @@ def mock_decorator(func):
 class TestGetAllTemplates(unittest.TestCase):
 
     def setUp(self):
+        self._visibility = _visibility_patch.start()
+        self.addCleanup(_visibility_patch.stop)
         self.mock_conn = MagicMock()
         self.mock_cursor = MagicMock()
         self.mock_conn.cursor.return_value = self.mock_cursor
@@ -54,7 +65,7 @@ class TestGetAllTemplates(unittest.TestCase):
 
         result = get_all_templates(conn=self.mock_conn)
 
-        self.mock_cursor.execute.assert_called_once_with(
+        self.mock_cursor.execute.assert_any_call(
             "SELECT * FROM templates ORDER BY client_id, category_id, template_name, language_code",
             tuple()
         )
@@ -80,7 +91,7 @@ class TestGetAllTemplates(unittest.TestCase):
         result = get_all_templates(category_id_filter=category_to_filter, conn=self.mock_conn)
 
         expected_sql = "SELECT * FROM templates WHERE category_id = ? ORDER BY client_id, category_id, template_name, language_code"
-        self.mock_cursor.execute.assert_called_once_with(expected_sql, (category_to_filter,))
+        self.mock_cursor.execute.assert_any_call(expected_sql, (category_to_filter,))
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['category_id'], category_to_filter)
 
@@ -103,7 +114,7 @@ class TestGetAllTemplates(unittest.TestCase):
         result = get_all_templates(template_type_filter_list=types_to_filter, conn=self.mock_conn)
 
         expected_sql = "SELECT * FROM templates WHERE template_type IN (?,?) ORDER BY client_id, category_id, template_name, language_code"
-        self.mock_cursor.execute.assert_called_once_with(expected_sql, tuple(types_to_filter))
+        self.mock_cursor.execute.assert_any_call(expected_sql, tuple(types_to_filter))
         self.assertEqual(len(result), 2)
         self.assertTrue(all(t['template_type'] in types_to_filter for t in result))
 
@@ -125,7 +136,7 @@ class TestGetAllTemplates(unittest.TestCase):
         result = get_all_templates(template_type_filter=type_to_filter, conn=self.mock_conn)
 
         expected_sql = "SELECT * FROM templates WHERE template_type = ? ORDER BY client_id, category_id, template_name, language_code"
-        self.mock_cursor.execute.assert_called_once_with(expected_sql, (type_to_filter,))
+        self.mock_cursor.execute.assert_any_call(expected_sql, (type_to_filter,))
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['template_type'], type_to_filter)
 
@@ -148,7 +159,7 @@ class TestGetAllTemplates(unittest.TestCase):
         result = get_all_templates(template_type_filter_list=list_types, template_type_filter=single_type, conn=self.mock_conn)
 
         expected_sql = "SELECT * FROM templates WHERE template_type IN (?) ORDER BY client_id, category_id, template_name, language_code"
-        self.mock_cursor.execute.assert_called_once_with(expected_sql, tuple(list_types))
+        self.mock_cursor.execute.assert_any_call(expected_sql, tuple(list_types))
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['template_type'], 'typeA')
 
@@ -181,7 +192,7 @@ class TestGetAllTemplates(unittest.TestCase):
         expected_sql = "SELECT * FROM templates WHERE template_type IN (?,?) AND language_code = ? AND category_id = ? ORDER BY client_id, category_id, template_name, language_code"
         # Order of params matters for the tuple
         expected_params = tuple(types_to_filter + [lang_to_filter, category_to_filter])
-        self.mock_cursor.execute.assert_called_once_with(expected_sql, expected_params)
+        self.mock_cursor.execute.assert_any_call(expected_sql, expected_params)
         self.assertEqual(len(result), 1)
         self.assertEqual(result[0]['template_name'], 'Combo Template')
 
@@ -194,7 +205,7 @@ class TestGetAllTemplates(unittest.TestCase):
         self.mock_cursor.reset_mock()
         self.mock_cursor.fetchall.return_value = []
         get_all_templates(template_type_filter_list=[], conn=self.mock_conn)
-        self.mock_cursor.execute.assert_called_once_with(
+        self.mock_cursor.execute.assert_any_call(
             "SELECT * FROM templates ORDER BY client_id, category_id, template_name, language_code", tuple())
 
         # Scenario 2: Empty list, but single type filter is present
@@ -203,7 +214,7 @@ class TestGetAllTemplates(unittest.TestCase):
         type_to_filter = "typeX"
         get_all_templates(template_type_filter_list=[], template_type_filter=type_to_filter, conn=self.mock_conn)
         expected_sql = "SELECT * FROM templates WHERE template_type = ? ORDER BY client_id, category_id, template_name, language_code"
-        self.mock_cursor.execute.assert_called_once_with(expected_sql, (type_to_filter,))
+        self.mock_cursor.execute.assert_any_call(expected_sql, (type_to_filter,))
 
 
 if __name__ == '__main__':

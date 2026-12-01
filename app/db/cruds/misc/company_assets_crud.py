@@ -40,6 +40,12 @@ def add_asset(asset_data: dict, conn: sqlite3.Connection = None) -> str | None:
         cursor = conn.cursor()
         cursor.execute(sql, tuple(asset.values()))
         return asset_id
+    except sqlite3.IntegrityError:
+        # Re-raised on purpose: the API turns a duplicate serial number into a
+        # 409 by inspecting this exception. Swallowing it here made that branch
+        # unreachable and the client got a generic 500 instead of "duplicate
+        # serial number".
+        raise
     except sqlite3.Error as e:
         logger.error(f"Error adding asset: {e}")
         return None

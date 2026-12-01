@@ -13,6 +13,7 @@ Run with:
 """
 
 import os
+import sqlite3
 import subprocess
 import sys
 import uuid
@@ -93,17 +94,22 @@ def test_add_asset_required_fields(conn, crud):
 
 def test_add_asset_duplicate_serial_number_is_rejected(conn, crud):
     """
-    The schema has no UNIQUE constraint on serial_number, so the CRUD must not
-    pretend it enforces one. This test documents the real behaviour: the second
-    insert succeeds and both rows exist, which is why the caller must check.
+    ``serial_number`` is UNIQUE in the schema, and ``add_asset`` re-raises the
+    ``IntegrityError`` on purpose so the API can answer 409 instead of a generic
+    500. This test pins that contract.
+
+    It used to assert the opposite ("no UNIQUE constraint, both rows exist"),
+    which described the schema before the constraint was added.
     """
     serial = f"SN-DUP-{uuid.uuid4().hex[:6]}"
     first = crud.add_asset(_asset("First", serial_number=serial), conn=conn)
-    second = crud.add_asset(_asset("Second", serial_number=serial), conn=conn)
-
     assert first is not None
-    assert second is not None
-    assert len(crud.get_all_assets(filters={"serial_number": serial}, conn=conn)) == 2
+
+    with pytest.raises(sqlite3.IntegrityError):
+        crud.add_asset(_asset("Second", serial_number=serial), conn=conn)
+
+    # The rejected insert left nothing behind.
+    assert len(crud.get_all_assets(filters={"serial_number": serial}, conn=conn)) == 1
 
 
 # --------------------------------------------------------------------------- #

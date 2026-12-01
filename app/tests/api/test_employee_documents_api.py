@@ -24,9 +24,27 @@ from app.api.models import (
 from app.db.cruds.users import employees_crud, users_crud
 from app.db.cruds.users import employee_documents_crud
 
+# ``Base.metadata.create_all()`` only creates the tables whose model modules
+# have been imported. ``document_categories`` and ``employee_documents`` were
+# never imported here, so the schema came up without them and every CRUD call
+# failed with "no such table".
+from app.models.db.documents import document_category as _document_category  # noqa: F401
+from app.models.db.documents import employee_document as _employee_document  # noqa: F401
+
 # --- Test Database Setup ---
+# ``sqlite:///:memory:`` gives every *connection* its own empty database. With
+# the default pool, ``create_all()`` ran on one connection and the session used
+# another, so the schema was invisible and every query failed with
+# "no such table". ``StaticPool`` keeps a single connection for the whole
+# engine, which is what an in-memory test database needs.
+from sqlalchemy.pool import StaticPool
+
 DATABASE_URL = "sqlite:///:memory:"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 @pytest.fixture(scope="function")
@@ -67,7 +85,7 @@ from typing import Callable
 @pytest.fixture
 def create_test_user_in_db(test_db_session: Session) -> Callable[[str, str], User]:
     def _create_user(user_id: str, role: str) -> User:
-        user = User(id=user_id, username=f"db_user_{user_id}", email=f"db_{user_id}@example.com", role=role, password_hash="test", salt="test", is_active=True)
+        user = User(user_id=user_id, username=f"db_user_{user_id}", email=f"db_{user_id}@example.com", hashed_password="test", is_active=True)
         test_db_session.add(user)
         test_db_session.commit()
         test_db_session.refresh(user)
@@ -77,7 +95,7 @@ def create_test_user_in_db(test_db_session: Session) -> Callable[[str, str], Use
 @pytest.fixture
 def create_test_employee_in_db(test_db_session: Session) -> Callable[[str, str], Employee]:
     def _create_employee(emp_id: str, name_suffix: str) -> Employee:
-        emp = Employee(id=emp_id, first_name=f"Emp{name_suffix}", last_name="Test", email=f"emp{name_suffix}@example.com", start_date=date(2020,1,1), is_active=True)
+        emp = Employee(id=emp_id, first_name=f"Emp{name_suffix}", last_name="Test", email=f"emp{name_suffix}@example.com", start_date=datetime(2020,1,1), is_active=True)
         test_db_session.add(emp)
         test_db_session.commit()
         test_db_session.refresh(emp)
@@ -108,16 +126,16 @@ def common_users_setup(test_db_session: Session, mock_user_factory: Callable, cr
     emp1_db_user = create_test_user_in_db("emp1_doc_uid", "employee")
     emp2_db_user = create_test_user_in_db("emp2_doc_uid", "employee")
 
-    create_test_employee_in_db(admin_db.id, "_admin_doc")
-    create_test_employee_in_db(hr_db.id, "_hr_doc")
-    emp1 = create_test_employee_in_db(emp1_db_user.id, "_emp1_doc")
-    emp2 = create_test_employee_in_db(emp2_db_user.id, "_emp2_doc")
+    create_test_employee_in_db(admin_db.user_id, "_admin_doc")
+    create_test_employee_in_db(hr_db.user_id, "_hr_doc")
+    emp1 = create_test_employee_in_db(emp1_db_user.user_id, "_emp1_doc")
+    emp2 = create_test_employee_in_db(emp2_db_user.user_id, "_emp2_doc")
 
     return {
-        "admin": mock_user_factory(admin_db.id, "admin"),
-        "hr": mock_user_factory(hr_db.id, "hr_manager"),
-        "employee1": mock_user_factory(emp1_db_user.id, "employee"),
-        "employee2": mock_user_factory(emp2_db_user.id, "employee"),
+        "admin": mock_user_factory(admin_db.user_id, "admin"),
+        "hr": mock_user_factory(hr_db.user_id, "hr_manager"),
+        "employee1": mock_user_factory(emp1_db_user.user_id, "employee"),
+        "employee2": mock_user_factory(emp2_db_user.user_id, "employee"),
         "db_emp1": emp1, "db_emp2": emp2
     }
 

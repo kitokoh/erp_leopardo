@@ -10,11 +10,22 @@ from app.db.connection import Base
 from app.api.models import Employee, EmployeeCreate, EmployeeResponse, EmployeeUpdate # SQLAlchemy model for direct checks
 from app.api.employees import router as employees_router
 from app.api.dependencies import get_db # The actual dependency to be overridden
+from app.api.auth import get_current_active_user
+from app.api.models import UserInDB
 
 # Use an in-memory SQLite database for testing
+# ``StaticPool`` keeps a single connection for the whole engine: with the
+# default pool every connection gets its own empty ``:memory:`` database, so
+# ``create_all()`` and the session saw different schemas.
+from sqlalchemy.pool import StaticPool
+
 DATABASE_URL = "sqlite:///:memory:"
 
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 # Fixture for the database session, ensures tables are created and dropped.
@@ -42,6 +53,14 @@ def client(test_db_session: Session) -> Generator[TestClient, None, None]:
     app = FastAPI()
     app.include_router(employees_router)
     app.dependency_overrides[get_db] = override_get_db
+
+    # The router is gated by ``require_module_read/write("employees")``, which
+    # depends on ``get_current_active_user``. Without this override every call
+    # answered 401: the bare test app has no auth middleware and no token.
+    app.dependency_overrides[get_current_active_user] = lambda: UserInDB(
+        user_id="test_admin", username="test_admin", email="admin@test.com",
+        role="admin", is_active=True, full_name="Test Admin",
+    )
 
     with TestClient(app) as c:
         yield c

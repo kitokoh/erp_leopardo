@@ -405,11 +405,17 @@ def test_operator_cannot_write_templates(client, as_role):
 # --------------------------------------------------------------------------- #
 # Access gates — HR reports and performance
 # --------------------------------------------------------------------------- #
-def test_read_only_user_can_read_hr_reports(client, as_role):
-    """The old helper compared against 'admin'/'hr_manager': nobody could read."""
+def test_read_only_user_cannot_read_hr_reports(client, as_role):
+    """
+    HR reports aggregate other people's data (headcount, leave taken,
+    anniversaries), so reading them is HR-only — a read-only account is refused.
+
+    This test used to assert 200. That expectation came from the old helper,
+    which compared against 'admin'/'hr_manager' and let nobody through; once the
+    helper was fixed, the policy itself had to be decided, and it is HR-only.
+    """
     as_role("read_only_user")
-    response = client.get("/hr-reports/headcount-by-department")
-    assert response.status_code == 200
+    assert client.get("/hr-reports/headcount-by-department").status_code == 403
 
 
 def test_unknown_role_is_refused_on_hr_reports(client, as_role):

@@ -207,7 +207,7 @@ def test_create_and_get_product_integration(client, db_conn_test_memory):
 
     # To make this test more robust if dependency override isn't perfectly set up
     # in the client fixture, we can apply it here specifically for this test.
-    from api.auth import get_current_active_user # Ensure this is the correct dependency
+    from app.api.auth import get_current_active_user # Ensure this is the correct dependency
     fastapi_app.dependency_overrides[get_current_active_user] = override_get_current_active_user
 
 

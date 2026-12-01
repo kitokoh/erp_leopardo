@@ -25,8 +25,12 @@ class TestHtmlToPdfUtil(unittest.TestCase):
             "CONTENT": "This is some content."
             # DATE is missing in data
         }
-        # The current implementation of populate_html leaves placeholders as is if not in data.
-        expected_output = "<html><body><p>This is some content.</p><p>Date: {{DATE}}</p></body></html>"
+        # ``render_html_template`` substitutes an unresolved placeholder with an
+        # empty string. That is deliberate: a proforma PDF that prints a raw
+        # ``{{DATE}}`` to a customer is worse than one that prints nothing. The
+        # old expectation ("placeholders are left as is") described a previous
+        # implementation and no longer holds.
+        expected_output = "<html><body><p>This is some content.</p><p>Date: </p></body></html>"
         self.assertEqual(populate_html(template_content, data), expected_output)
 
     def test_populate_html_extra_keys_in_data(self):
@@ -41,8 +45,8 @@ class TestHtmlToPdfUtil(unittest.TestCase):
     def test_populate_html_empty_data(self):
         template_content = "<html><title>{{TITLE}}</title><body>{{BODY}}</body></html>"
         data = {}
-        # Placeholders should remain if data is empty
-        expected_output = "<html><title>{{TITLE}}</title><body>{{BODY}}</body></html>"
+        # Unresolved placeholders render as empty strings (see the note above).
+        expected_output = "<html><title></title><body></body></html>"
         self.assertEqual(populate_html(template_content, data), expected_output)
 
     def test_populate_html_empty_template(self):
@@ -55,8 +59,9 @@ class TestHtmlToPdfUtil(unittest.TestCase):
         # Current implementation is case-sensitive for keys in `data` matching `{{PLACEHOLDER}}`
         template_content = "<html><body><p>{{Name}}</p></body></html>"
         data = {"name": "lowercase_key_value"}
-        # This will not replace because "Name" in template vs "name" in data.
-        expected_output = "<html><body><p>{{Name}}</p></body></html>"
+        # Lookup is case-sensitive: ``name`` in the data does not fill ``{{Name}}``,
+        # so the placeholder resolves to an empty string.
+        expected_output = "<html><body><p></p></body></html>"
         self.assertEqual(populate_html(template_content, data), expected_output)
 
         data_correct_case = {"Name": "CorrectCaseValue"}

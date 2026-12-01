@@ -1,15 +1,31 @@
 import pytest
 from fastapi.testclient import TestClient
 from app.api.main import app
+from app.core.config import CONFIG
 from unittest.mock import patch, MagicMock
-from .test_auth_api import get_auth_token, TEST_USERNAME, TEST_PASSWORD # Import helper and test user credentials
 
 client = TestClient(app)
 
 @pytest.fixture(scope="module")
 def auth_headers():
-    token = get_auth_token(client, TEST_USERNAME, TEST_PASSWORD)
-    return {"Authorization": f"Bearer {token}"}
+    """
+    A token for the administrator seeded by the session-scoped ``conftest``
+    fixture.
+
+    This used to log in as ``test_auth_api.TEST_USERNAME``, a user created by
+    that module's own autouse fixture — which never runs when this file is
+    executed on its own, so the login answered 401 and all three tests errored
+    at setup. The conftest administrator always exists.
+    """
+    response = client.post(
+        "/api/auth/token",
+        data={
+            "username": CONFIG["default_admin_username"],
+            "password": CONFIG["default_admin_password"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
 
 def test_list_templates_success_authenticated(auth_headers):
     # Mock the db_manager.get_all_templates call
@@ -17,7 +33,7 @@ def test_list_templates_success_authenticated(auth_headers):
         {'template_id': 1, 'template_name': 'Test Template 1', 'description': 'Desc 1', 'template_type': 'type_a', 'language_code': 'en'},
         {'template_id': 2, 'template_name': 'Test Template 2', 'description': 'Desc 2', 'template_type': 'type_b', 'language_code': 'fr'},
     ]
-    with patch('api.templates.db_manager.get_all_templates', MagicMock(return_value=mock_db_templates)) as mock_get_all:
+    with patch('app.api.templates.templates_crud.get_all_templates', MagicMock(return_value=mock_db_templates)) as mock_get_all:
         response = client.get("/api/templates", headers=auth_headers)
         assert response.status_code == 200
         json_response = response.json()
@@ -29,7 +45,7 @@ def test_list_templates_with_filters_authenticated(auth_headers):
     mock_db_templates_filtered = [
         {'template_id': 3, 'template_name': 'Filtered Template', 'description': 'Desc 3', 'template_type': 'type_c', 'language_code': 'de'},
     ]
-    with patch('api.templates.db_manager.get_all_templates', MagicMock(return_value=mock_db_templates_filtered)) as mock_get_all:
+    with patch('app.api.templates.templates_crud.get_all_templates', MagicMock(return_value=mock_db_templates_filtered)) as mock_get_all:
         response = client.get("/api/templates?template_type=type_c&language_code=de", headers=auth_headers)
         assert response.status_code == 200
         json_response = response.json()
@@ -38,7 +54,7 @@ def test_list_templates_with_filters_authenticated(auth_headers):
         mock_get_all.assert_called_once_with(template_type_filter='type_c', language_code_filter='de')
 
 def test_list_templates_no_templates_found_authenticated(auth_headers):
-    with patch('api.templates.db_manager.get_all_templates', MagicMock(return_value=[])) as mock_get_all: # Return empty list
+    with patch('app.api.templates.templates_crud.get_all_templates', MagicMock(return_value=[])) as mock_get_all: # Return empty list
         response = client.get("/api/templates", headers=auth_headers)
         assert response.status_code == 200 # Should still be 200, but with empty list
         assert response.json() == []

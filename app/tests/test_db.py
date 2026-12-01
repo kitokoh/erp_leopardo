@@ -1,209 +1,207 @@
-import unittest
-import sqlite3
-import os
-import sys
+"""
+Tests for the contact pagination and the client/transporter assignment.
 
-# Adjust path to import db_manager from parent directory
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-from app.db.init_schema import initialize_database
-import app.db as db_manager
+The previous version of this file drove ``app.db`` as if it were a module of
+free functions with a mutable ``DATABASE_NAME`` global::
 
-class TestDBContactsPagination(unittest.TestCase):
+    import app.db as db_manager
+    db_manager.DATABASE_NAME = "test_pagination_db.sqlite"
+    db_manager.add_client(...)
 
-    @classmethod
-    def setUpClass(cls):
-        cls.original_db_name = db_manager.DATABASE_NAME
-        cls.test_db_name = "test_pagination_db.sqlite"
-        db_manager.DATABASE_NAME = cls.test_db_name
+``app.db`` exports none of that — it only re-exports the connection helpers
+(``get_db_connection``, ``initialize_engine_and_session``, ...). Every test in
+the file therefore died at setup with
+``AttributeError: module 'app.db' has no attribute 'DATABASE_NAME'``, and the
+schema it expected (PascalCase ``ClientContacts`` / ``Contacts`` / ``Clients``)
+does not exist in the migrations either.
 
-        # Ensure a clean slate if a previous test run failed
-        if os.path.exists(cls.test_db_name):
-            os.remove(cls.test_db_name)
+These tests run against a real, migrated SQLite database (Alembic head) and
+call the CRUD modules that actually own the functions. The CRUDs speak the
+DB-API, so they get a raw ``sqlite3`` connection (``migrated_sqlite``), not a
+SQLAlchemy ``Session``.
 
-        initialize_database()
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/test_db.py -q
+"""
 
-    @classmethod
-    def tearDownClass(cls):
-        db_manager.DATABASE_NAME = cls.original_db_name
-        if os.path.exists(cls.test_db_name):
-            os.remove(cls.test_db_name)
+import uuid
+from datetime import datetime, timezone
 
-    def setUp(self):
-        # The database schema is already initialized in setUpClass.
-        # We need to clear data from tables for each test for isolation.
-        conn = db_manager.get_db_connection() # Uses cls.test_db_name
-        cursor = conn.cursor()
-        # Order of deletion matters if there are foreign key constraints.
-        # Start with tables that are "dependents" or join tables.
-        cursor.execute("DELETE FROM ClientContacts")
-        cursor.execute("DELETE FROM Contacts")
-        cursor.execute("DELETE FROM Clients")
-        # Add other tables if necessary, e.g., Users if created_by_user_id has FK
-        # For now, assuming these are the core tables for these tests.
-        conn.commit()
-        conn.close()
+import pytest
 
-        # Add a test client
-        # Assuming add_client and other db functions use the modified DATABASE_NAME internally
-        self.test_client_id = db_manager.add_client({'client_name': 'Test Client For Pagination', 'project_identifier': 'PAG_TEST'})
-        self.assertIsNotNone(self.test_client_id, "Failed to create test client")
-
-        # Add test contacts
-        self.num_total_contacts = 25
-        self.contact_ids = []
-        # Ensure contacts are added in a predictable order for name-based assertions
-        for i in range(self.num_total_contacts):
-            contact_data = {'name': f'Contact {i:02d}', 'email': f'contact{i:02d}@example.com'}
-            contact_id = db_manager.add_contact(contact_data)
-            self.assertIsNotNone(contact_id, f"Failed to create contact {i}")
-            self.contact_ids.append(contact_id)
-            link_id = db_manager.link_contact_to_client(self.test_client_id, contact_id)
-            self.assertIsNotNone(link_id, f"Failed to link contact {i} to client")
-
-    def tearDown(self):
-        # self.conn.close() # Connection is managed per function call in db_manager or per test in setUp
-        pass
-
-    def test_get_all_contacts_no_limit(self):
-        contacts = db_manager.get_contacts_for_client(self.test_client_id)
-        self.assertEqual(len(contacts), self.num_total_contacts)
-        # Verify names to ensure order (get_contacts_for_client has ORDER BY c.name)
-        retrieved_names = [c['name'] for c in contacts] # Already sorted by SQL
-        expected_names = [f'Contact {i:02d}' for i in range(self.num_total_contacts)]
-        self.assertListEqual(retrieved_names, expected_names)
-
-    def test_get_contacts_with_limit(self):
-        limit = 10
-        contacts = db_manager.get_contacts_for_client(self.test_client_id, limit=limit)
-        self.assertEqual(len(contacts), limit)
-        # Assuming ORDER BY c.name in get_contacts_for_client
-        self.assertEqual(contacts[0]['name'], 'Contact 00')
-        self.assertEqual(contacts[limit-1]['name'], f'Contact {limit-1:02d}')
+from app.db.cruds.clients import client_transporters_crud
+from app.db.cruds.misc import contacts_crud, transporters_crud
+from app.tests.db.alembic_db import migrated_sqlite  # noqa: F401 - fixture
 
 
-    def test_get_contacts_with_limit_and_offset(self):
-        limit = 10
-        offset = 5
-        contacts = db_manager.get_contacts_for_client(self.test_client_id, limit=limit, offset=offset)
-        self.assertEqual(len(contacts), limit)
-        # Assuming ORDER BY c.name
-        self.assertEqual(contacts[0]['name'], f'Contact {offset:02d}') # First contact of this page
-        self.assertEqual(contacts[limit-1]['name'], f'Contact {offset + limit - 1:02d}') # Last contact of this page
-
-    def test_get_contacts_limit_greater_than_total(self):
-        limit = self.num_total_contacts + 5
-        contacts = db_manager.get_contacts_for_client(self.test_client_id, limit=limit)
-        self.assertEqual(len(contacts), self.num_total_contacts)
-
-    def test_get_contacts_offset_out_of_bounds(self):
-        limit = 10
-        offset = self.num_total_contacts
-        contacts = db_manager.get_contacts_for_client(self.test_client_id, limit=limit, offset=offset)
-        self.assertEqual(len(contacts), 0)
-
-        offset_way_out = self.num_total_contacts + 100
-        contacts_way_out = db_manager.get_contacts_for_client(self.test_client_id, limit=limit, offset=offset_way_out)
-        self.assertEqual(len(contacts_way_out), 0)
-
-    def test_get_contacts_limit_zero(self):
-        contacts = db_manager.get_contacts_for_client(self.test_client_id, limit=0)
-        self.assertEqual(len(contacts), 0)
+def _unique(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
 
 
-class TestCarrierEmailDB(unittest.TestCase):
+def _make_client(conn, name: str) -> str:
+    """
+    Inserts a client row directly.
 
-    @classmethod
-    def setUpClass(cls):
-        cls.original_db_name = db_manager.DATABASE_NAME
-        cls.test_db_name = "test_carrier_email_db.sqlite" # Use a different DB for these tests or ensure clean tables
-        db_manager.DATABASE_NAME = cls.test_db_name
-
-        if os.path.exists(cls.test_db_name):
-            os.remove(cls.test_db_name)
-        initialize_database() # This will create Client_Transporters with email_status
-
-    @classmethod
-    def tearDownClass(cls):
-        db_manager.DATABASE_NAME = cls.original_db_name
-        if os.path.exists(cls.test_db_name):
-            os.remove(cls.test_db_name)
-
-    def setUp(self):
-        conn = db_manager.get_db_connection()
-        cursor = conn.cursor()
-        # Clear relevant tables before each test
-        cursor.execute("DELETE FROM Client_Transporters")
-        cursor.execute("DELETE FROM Transporters")
-        cursor.execute("DELETE FROM Clients")
-        # Add other necessary table cleanups if foreign keys are involved
-        conn.commit()
-        conn.close()
-
-        # Add a test client
-        self.client_id = db_manager.add_client({'client_name': 'Test Client for Carrier Email', 'project_identifier': 'CARRIER_EMAIL_TEST'})
-        self.assertIsNotNone(self.client_id, "Failed to create test client for carrier email tests")
-
-        # Add a test transporter
-        self.transporter_id = db_manager.add_transporter({'name': 'Test Transporter'})
-        self.assertIsNotNone(self.transporter_id, "Failed to create test transporter")
-
-    def test_assign_transporter_default_email_status(self):
-        """Test that assigning a transporter defaults email_status to 'Pending'."""
-        assignment_id = db_manager.assign_transporter_to_client(self.client_id, self.transporter_id, "Details", 100.0)
-        self.assertIsNotNone(assignment_id, "Failed to assign transporter to client")
-
-        assigned_transporters = db_manager.get_assigned_transporters_for_client(self.client_id)
-        self.assertEqual(len(assigned_transporters), 1)
-        self.assertEqual(assigned_transporters[0]['email_status'], 'Pending')
-        self.assertEqual(assigned_transporters[0]['client_transporter_id'], assignment_id)
+    ``clients_crud.add_client`` needs a SQLAlchemy ``Session`` and a
+    ``created_by_user_id``; these tests only need a valid parent row for the
+    contact links, so a direct insert keeps the fixture small and explicit.
+    """
+    user_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    conn.execute(
+        "INSERT INTO users (user_id, username, email, hashed_password, full_name, is_active, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        (user_id, f"dbtest_{user_id[:6]}", f"{user_id[:6]}@test.com", "x", "DB Test", now, now),
+    )
+    client_id = str(uuid.uuid4())
+    conn.execute(
+        "INSERT INTO clients (client_id, client_name, project_identifier, created_by_user_id, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        (client_id, name, _unique("PAG").upper(), user_id, now, now),
+    )
+    conn.commit()
+    return client_id
 
 
-    def test_update_client_transporter_email_status(self):
-        """Test updating the email_status of a client-transporter assignment."""
-        assignment_id = db_manager.assign_transporter_to_client(self.client_id, self.transporter_id, "Initial Details", 200.0)
-        self.assertIsNotNone(assignment_id, "Failed to assign transporter for status update test")
+# --------------------------------------------------------------------------- #
+# Contact pagination
+# --------------------------------------------------------------------------- #
+@pytest.fixture()
+def client_with_contacts(migrated_sqlite):
+    """
+    A client with 25 contacts, named ``Contact 00`` .. ``Contact 24``.
 
-        # Update status to "Sent"
-        update_success_sent = db_manager.update_client_transporter_email_status(assignment_id, "Sent")
-        self.assertTrue(update_success_sent, "Failed to update email_status to Sent")
+    ``get_contacts_for_client`` orders by ``c.name``, so the names are what the
+    pagination assertions read.
+    """
+    conn = migrated_sqlite
+    client_id = _make_client(conn, "Test Client For Pagination")
 
-        assigned_transporters_sent = db_manager.get_assigned_transporters_for_client(self.client_id)
-        self.assertEqual(len(assigned_transporters_sent), 1)
-        self.assertEqual(assigned_transporters_sent[0]['email_status'], "Sent")
+    for i in range(25):
+        contact_id = contacts_crud.add_contact(
+            {"name": f"Contact {i:02d}", "email": f"contact{i:02d}@example.com"}, conn=conn
+        )
+        assert contact_id is not None
+        link_id = contacts_crud.link_contact_to_client(client_id, contact_id, conn=conn)
+        assert link_id is not None
 
-        # Update status to "Failed"
-        update_success_failed = db_manager.update_client_transporter_email_status(assignment_id, "Failed")
-        self.assertTrue(update_success_failed, "Failed to update email_status to Failed")
-
-        assigned_transporters_failed = db_manager.get_assigned_transporters_for_client(self.client_id)
-        self.assertEqual(len(assigned_transporters_failed), 1)
-        self.assertEqual(assigned_transporters_failed[0]['email_status'], "Failed")
-
-        # Test updating a non-existent assignment_id
-        non_existent_id = 99999
-        update_fail_non_existent = db_manager.update_client_transporter_email_status(non_existent_id, "Sent")
-        self.assertFalse(update_fail_non_existent, "Update should fail for non-existent assignment ID")
+    return conn, client_id
 
 
-    def test_get_assigned_transporters_includes_email_status(self):
-        """Test that get_assigned_transporters_for_client includes the email_status field."""
-        assignment_id = db_manager.assign_transporter_to_client(self.client_id, self.transporter_id, "Details for get test", 300.0)
-        self.assertIsNotNone(assignment_id)
-
-        # First check: Default status
-        assigned_transporters = db_manager.get_assigned_transporters_for_client(self.client_id)
-        self.assertEqual(len(assigned_transporters), 1)
-        self.assertIn('email_status', assigned_transporters[0])
-        self.assertEqual(assigned_transporters[0]['email_status'], 'Pending')
-
-        # Update status and check again
-        db_manager.update_client_transporter_email_status(assignment_id, "CustomStatus")
-        assigned_transporters_updated = db_manager.get_assigned_transporters_for_client(self.client_id)
-        self.assertEqual(len(assigned_transporters_updated), 1)
-        self.assertIn('email_status', assigned_transporters_updated[0])
-        self.assertEqual(assigned_transporters_updated[0]['email_status'], 'CustomStatus')
+def test_get_all_contacts_no_limit(client_with_contacts):
+    conn, client_id = client_with_contacts
+    contacts = contacts_crud.get_contacts_for_client(client_id, conn=conn)
+    assert len(contacts) == 25
+    assert [c["name"] for c in contacts] == [f"Contact {i:02d}" for i in range(25)]
 
 
-if __name__ == '__main__':
-    # This allows running the tests directly from this file
-    unittest.main(argv=['first-arg-is-ignored'], exit=False)
+def test_get_contacts_with_limit(client_with_contacts):
+    conn, client_id = client_with_contacts
+    contacts = contacts_crud.get_contacts_for_client(client_id, limit=10, conn=conn)
+    assert len(contacts) == 10
+    assert contacts[0]["name"] == "Contact 00"
+    assert contacts[9]["name"] == "Contact 09"
+
+
+def test_get_contacts_with_limit_and_offset(client_with_contacts):
+    conn, client_id = client_with_contacts
+    contacts = contacts_crud.get_contacts_for_client(client_id, limit=10, offset=5, conn=conn)
+    assert len(contacts) == 10
+    assert contacts[0]["name"] == "Contact 05"
+    assert contacts[9]["name"] == "Contact 14"
+
+
+def test_get_contacts_limit_greater_than_total(client_with_contacts):
+    conn, client_id = client_with_contacts
+    contacts = contacts_crud.get_contacts_for_client(client_id, limit=30, conn=conn)
+    assert len(contacts) == 25
+
+
+def test_get_contacts_offset_out_of_bounds(client_with_contacts):
+    conn, client_id = client_with_contacts
+    assert contacts_crud.get_contacts_for_client(client_id, limit=10, offset=25, conn=conn) == []
+    assert contacts_crud.get_contacts_for_client(client_id, limit=10, offset=125, conn=conn) == []
+
+
+def test_get_contacts_limit_zero(client_with_contacts):
+    conn, client_id = client_with_contacts
+    assert contacts_crud.get_contacts_for_client(client_id, limit=0, conn=conn) == []
+
+
+# --------------------------------------------------------------------------- #
+# Client / transporter assignment
+# --------------------------------------------------------------------------- #
+@pytest.fixture()
+def client_and_transporter(migrated_sqlite, tmp_path):
+    conn = migrated_sqlite
+    # ``client_transporters_crud`` opens its own connection through
+    # ``get_raw_sqlite_connection()``, which reads the module-level config.
+    # Point it at the same migrated file the fixture uses.
+    import app.db.connection as _connection
+    _connection._db_config = {
+        "database_type": "sqlite",
+        "database_path": conn.execute("PRAGMA database_list").fetchone()[2],
+    }
+    client_id = _make_client(conn, "Test Client for Carrier Email")
+    # ``client_transporters_crud`` opens its own connection to the same file.
+    # An open write transaction on this one would make that second connection
+    # fail with "database is locked", so this fixture runs in autocommit mode.
+    conn.isolation_level = None
+    transporter_id = transporters_crud.add_transporter(
+        {"name": _unique("Test Transporter")}, conn=conn
+    )
+    assert transporter_id is not None
+    return conn, client_id, transporter_id
+
+
+def test_assign_transporter_default_email_status(client_and_transporter):
+    """Assigning a transporter defaults ``email_status`` to ``Pending``."""
+    conn, client_id, transporter_id = client_and_transporter
+
+    assignment_id = client_transporters_crud.assign_transporter_to_client(
+        client_id, transporter_id, "Details", 100.0
+    )
+    assert assignment_id is not None
+
+    assigned = client_transporters_crud.get_assigned_transporters_for_client(client_id)
+    assert len(assigned) == 1
+    assert assigned[0]["email_status"] == "Pending"
+    assert assigned[0]["client_transporter_id"] == assignment_id
+
+
+def test_update_client_transporter_email_status(client_and_transporter):
+    conn, client_id, transporter_id = client_and_transporter
+
+    assignment_id = client_transporters_crud.assign_transporter_to_client(
+        client_id, transporter_id, "Initial Details", 200.0
+    )
+    assert assignment_id is not None
+
+    assert client_transporters_crud.update_client_transporter_email_status(assignment_id, "Sent")
+    assigned = client_transporters_crud.get_assigned_transporters_for_client(client_id)
+    assert assigned[0]["email_status"] == "Sent"
+
+    assert client_transporters_crud.update_client_transporter_email_status(assignment_id, "Failed")
+    assigned = client_transporters_crud.get_assigned_transporters_for_client(client_id)
+    assert assigned[0]["email_status"] == "Failed"
+
+    # A non-existent assignment must report failure, not raise.
+    assert not client_transporters_crud.update_client_transporter_email_status(99999, "Sent")
+
+
+def test_get_assigned_transporters_includes_email_status(client_and_transporter):
+    conn, client_id, transporter_id = client_and_transporter
+
+    assignment_id = client_transporters_crud.assign_transporter_to_client(
+        client_id, transporter_id, "Details for get test", 300.0
+    )
+    assert assignment_id is not None
+
+    assigned = client_transporters_crud.get_assigned_transporters_for_client(client_id)
+    assert len(assigned) == 1
+    assert "email_status" in assigned[0]
+    assert assigned[0]["email_status"] == "Pending"
+
+    client_transporters_crud.update_client_transporter_email_status(assignment_id, "CustomStatus")
+    assigned = client_transporters_crud.get_assigned_transporters_for_client(client_id)
+    assert assigned[0]["email_status"] == "CustomStatus"

@@ -1,7 +1,8 @@
 import sqlite3
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import logging
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from app.models.db.projects.project import Project
 from app.models.db.settings.status_setting import StatusSetting
@@ -37,7 +38,23 @@ def _filter_project_data(project_data: dict) -> dict:
             "projects_crud: ignoring non-column keys %s for the projects table.",
             sorted(unknown),
         )
-    return {k: v for k, v in project_data.items() if k in columns}
+    filtered = {k: v for k, v in project_data.items() if k in columns}
+
+    # ``start_date`` / ``deadline_date`` are SQLAlchemy ``Date`` columns, which
+    # reject strings ("SQLite Date type only accepts Python date objects as
+    # input"). The PyQt5 dialogs and the API both send ISO strings, so every
+    # creation from those paths failed with a StatementError that add_project
+    # swallowed into a bare ``None``. Coerce here, once, for every caller.
+    for key in ("start_date", "deadline_date"):
+        value = filtered.get(key)
+        if isinstance(value, str) and value:
+            try:
+                filtered[key] = date.fromisoformat(value[:10])
+            except ValueError:
+                logger.warning("projects_crud: dropping unparsable %s=%r", key, value)
+                filtered.pop(key, None)
+
+    return filtered
 
 
 def add_project(db: Session, project_data: dict) -> str | None:
@@ -57,7 +74,7 @@ def add_project(db: Session, project_data: dict) -> str | None:
     db.add(new_project)
     try:
         db.commit()
-        logger.info(f"Project '{project_data['project_name']}' added with ID: {new_project_id} for client {project_data['client_id']}.")
+        logger.info(f"Project '{project_data['project_name']}' added with ID: {new_project_id} for client {project_data.get('client_id')}.")
         return new_project_id
     except Exception as e:
         logger.error(f"projects_crud.add_project: Failed to add project with data {project_data}. Error: {type(e).__name__} - {e}", exc_info=True)
@@ -156,15 +173,35 @@ def delete_project_and_tasks(db: Session, project_id: str) -> bool:
         return False
 
 def delete_project(db: Session, project_id: str) -> bool:
-    """Deletes a project by its ID (hard delete)."""
+    """
+    Deletes a project by its ID (hard delete), with its steps.
+
+    ``tasks.project_id`` is a real foreign key, so deleting a project that still
+    has steps raised ``FOREIGN KEY constraint failed`` and the function returned
+    ``False`` — deleting a production order from the GUI silently did nothing.
+    The steps are removed first, in the same transaction.
+    """
     project = db.query(Project).filter(Project.project_id == project_id).first()
     if not project:
         return False
 
-    db.delete(project)
     try:
+        # Dependencies first: they reference the steps.
+        db.execute(
+            text(
+                "DELETE FROM task_dependencies WHERE task_id IN "
+                "(SELECT task_id FROM tasks WHERE project_id = :pid) "
+                "OR depends_on_task_id IN "
+                "(SELECT task_id FROM tasks WHERE project_id = :pid)"
+            ),
+            {"pid": project_id},
+        )
+        db.query(Task).filter(Task.project_id == project_id).delete(
+            synchronize_session=False
+        )
+        db.delete(project)
         db.commit()
-        logger.info(f"Project {project_id} deleted successfully.")
+        logger.info(f"Project {project_id} and its steps deleted successfully.")
         return True
     except Exception as e:
         logger.error(f"Database error deleting project {project_id}: {e}", exc_info=True)

@@ -192,8 +192,14 @@ class TestCrudOperations(unittest.TestCase):
         self.assertNotEqual(original_ts, new_ts)
 
     def test_get_recent_conversations(self):
-        crud.create_conversation(self.db, "conv_old", "web", last_message_timestamp=datetime(2023, 1, 1, 10, 0, 0))
-        conv_new = crud.create_conversation(self.db, "conv_new", "web", last_message_timestamp=datetime(2023, 1, 1, 12, 0, 0))
+        # ``create_conversation`` sets ``last_message_timestamp`` itself (to
+        # "now") and does not accept it as an argument, so the timestamps are
+        # assigned afterwards — that is what the ordering under test reads.
+        conv_old = crud.create_conversation(self.db, "conv_old", "web")
+        conv_old.last_message_timestamp = datetime(2023, 1, 1, 10, 0, 0)
+        conv_new = crud.create_conversation(self.db, "conv_new", "web")
+        conv_new.last_message_timestamp = datetime(2023, 1, 1, 12, 0, 0)
+        self.db.commit()
 
         recent = crud.get_recent_conversations(self.db, limit=1)
         self.assertEqual(len(recent), 1)

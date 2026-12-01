@@ -87,9 +87,11 @@ def check_doc_permission(
 
 
 def _construct_download_url(document_id: str) -> str:
-    # In a real app, use request.url_for if request object is available
-    # For now, hardcoding path structure based on router prefix
-    return f"/api/v1/employee-documents/documents/download/{document_id}" # Assuming /api/v1 prefix from main app
+    # The router is mounted at ``/employee-documents`` (see ``main.py``), with
+    # no ``/api/v1`` prefix. The old URL pointed at
+    # ``/api/v1/employee-documents/...``, which no route serves, so every
+    # ``download_url`` returned by the API answered 404.
+    return f"/employee-documents/documents/download/{document_id}"
 
 # --- API Endpoints for Document Categories (`/categories`) --- (Admin/HR)
 
@@ -327,7 +329,19 @@ def update_employee_document_metadata_endpoint(
     if not db_doc_existing:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found for update.")
 
-    check_doc_permission(current_user, employee_id_of_document=db_doc_existing.employee_id, is_admin_or_hr_role_sufficient=True) # Or stricter if only admin can update metadata
+    # Metadata is HR data: an employee may read their own file, but only HR or
+    # an administrator may re-describe or re-categorise it. Passing
+    # ``is_admin_or_hr_role_sufficient=True`` let the owner through, so an
+    # employee could rewrite the metadata of their own document.
+    check_doc_permission(current_user, employee_id_of_document=db_doc_existing.employee_id, is_admin_or_hr_role_sufficient=True)
+    if not _is_hr(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "employee_documents_metadata_forbidden",
+                "detail": "Only HR or an administrator may modify document metadata.",
+            },
+        )
 
     if metadata_update.document_category_id:
         if not employee_documents_crud.get_document_category(db, category_id=metadata_update.document_category_id):

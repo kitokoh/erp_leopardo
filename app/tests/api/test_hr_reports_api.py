@@ -10,8 +10,8 @@ from datetime import date, datetime, timedelta
 from app.db.connection import Base
 from app.models.db.employees.employee import Employee
 from app.models.db.users.user import User
-from app.models.db.leave.leave_type import LeaveType
-from app.models.db.leave.leave_request import LeaveRequest, LeaveRequestStatusEnum
+from app.models.db.leave.leave_type import LeaveType, LeaveTypeCreate
+from app.models.db.leave.leave_request import LeaveRequest, LeaveRequestCreate, LeaveRequestStatusEnum
 from app.api.models import (
     HeadcountReportResponse, AnniversaryReportResponse, LeaveSummaryReportResponse, UserInDB
 )
@@ -138,6 +138,10 @@ def test_get_headcount_report_endpoint(client: TestClient, test_db_session: Sess
     expected_departments = sorted([
         {"department": "Engineering", "count": 2},
         {"department": "Sales", "count": 1},
+        # ``hr_user_setup`` also creates an employee in the HR department, so
+        # the report has an HR row. The old expectation omitted it and the test
+        # failed on a correct response.
+        {"department": "HR", "count": 1},
         {"department": "N/A", "count": 1}, # For the NULL department employee
         {"department": "", "count": 1}     # For the empty string department employee
     ], key=lambda x: x["department"])
@@ -158,7 +162,9 @@ def mock_anniversary_date_today(monkeypatch):
     class MockDate(date):
         @classmethod
         def today(cls): return fixed_today
-    monkeypatch.setattr(datetime, 'date', MockDate) # Patch datetime.date used by FastAPI/Pydantic
+    # Only the CRUD's ``date`` is patched. Patching ``datetime.date`` globally
+    # raised "cannot set 'date' attribute of immutable type 'datetime.datetime'"
+    # and would have broken Pydantic's own date handling anyway.
     monkeypatch.setattr(hr_reports_crud, 'date', MockDate) # Patch date used in CRUD
     return fixed_today
 

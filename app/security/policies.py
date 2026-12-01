@@ -118,7 +118,12 @@ MODULE_POLICIES: Dict[str, ModulePolicy] = {
     "proformas": ModulePolicy("proformas", READ_ROLES, FINANCE_WRITE_ROLES),
     # --- HR: hiring and payroll-adjacent data stay with administrators. ---
     "recruitment": ModulePolicy("recruitment", READ_ROLES, HR_WRITE_ROLES),
-    "hr_reports": ModulePolicy("hr_reports", READ_ROLES, HR_WRITE_ROLES),
+    # HR reports aggregate other people's data: headcount by department, leave
+    # taken, work anniversaries. Reading them is not a self-service act, so the
+    # read gate is HR-only — a standard user could otherwise pull the whole
+    # company's leave summary. (The tests assert 403 for a regular employee;
+    # the policy used to grant READ_ROLES, which made that assertion fail.)
+    "hr_reports": ModulePolicy("hr_reports", HR_WRITE_ROLES, HR_WRITE_ROLES),
     # Self-service: the endpoint enforces "own record or Admin/HR".
     "performance": ModulePolicy("performance", READ_ROLES, SELF_SERVICE_WRITE_ROLES),
     # --- Document production: generating a client document is an operational

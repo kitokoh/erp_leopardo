@@ -1,13 +1,20 @@
 import sqlite3
 from datetime import datetime
-from ...connection import get_db_connection
+from ...connection import get_raw_sqlite_connection
+
+# This module speaks the DB-API (``conn.cursor()``, ``?`` placeholders), so it
+# must ask for a raw ``sqlite3.Connection``. It used to import
+# ``get_db_connection``, which returns a SQLAlchemy ``Session``: every call then
+# raised ``AttributeError: 'Session' object has no attribute 'cursor'``, which
+# the ``except sqlite3.Error`` below did not catch — so assigning a transporter
+# from the client screen crashed instead of saving.
 
 # --- CRUD functions for Client_Transporters ---
 def assign_transporter_to_client(client_id: str, transporter_id: str, transport_details: str = None, cost_estimate: float = None) -> int | None:
     """Assigns a transporter to a client. Returns client_transporter_id or None."""
     conn = None
     try:
-        conn = get_db_connection()
+        conn = get_raw_sqlite_connection()
         cursor = conn.cursor()
         now = datetime.utcnow().isoformat() + "Z"
         sql = """
@@ -32,7 +39,7 @@ def get_assigned_transporters_for_client(client_id: str) -> list[dict]:
        Joins with Transporters table to get transporter details."""
     conn = None
     try:
-        conn = get_db_connection()
+        conn = get_raw_sqlite_connection()
         cursor = conn.cursor()
         sql = """
             SELECT ct.*, t.name as transporter_name, t.contact_person, t.phone, t.email, ct.email_status
@@ -54,7 +61,7 @@ def unassign_transporter_from_client(client_transporter_id: int) -> bool:
     """Unassigns a transporter from a client by client_transporter_id. Returns True on success."""
     conn = None
     try:
-        conn = get_db_connection()
+        conn = get_raw_sqlite_connection()
         cursor = conn.cursor()
         cursor.execute("DELETE FROM client__transporters WHERE client_transporter_id = ?", (client_transporter_id,))
         conn.commit()
@@ -69,7 +76,7 @@ def update_client_transporter_email_status(client_transporter_id: int, status: s
     """Updates the email_status for a specific client-transporter assignment."""
     conn = None
     try:
-        conn = get_db_connection()
+        conn = get_raw_sqlite_connection()
         cursor = conn.cursor()
         sql = "UPDATE client__transporters SET email_status = ? WHERE client_transporter_id = ?"
         cursor.execute(sql, (status, client_transporter_id))

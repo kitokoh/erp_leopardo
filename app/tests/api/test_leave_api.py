@@ -27,8 +27,19 @@ from app.db.cruds.users import employees_crud
 from app.db.cruds.leave import leave_crud
 
 # --- Test Database Setup ---
+# ``sqlite:///:memory:`` gives every *connection* its own empty database. With
+# the default pool, ``create_all()`` ran on one connection and the session used
+# another, so the schema was invisible and every query failed with
+# "no such table: leave_types". ``StaticPool`` keeps one connection for the
+# whole engine.
+from sqlalchemy.pool import StaticPool
+
 DATABASE_URL = "sqlite:///:memory:"
-engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 @pytest.fixture(scope="function")
@@ -353,13 +364,19 @@ def test_read_specific_leave_request(client: TestClient, test_db_session: Sessio
 def test_read_all_leave_requests_admin(client: TestClient, test_db_session: Session, mock_user_factory: Callable, setup_employee_and_leave_type):
     global current_mock_user
     employee, lt, _ = setup_employee_and_leave_type # Original employee who created some requests
-    admin_user = mock_user_factory("admin_ralr", "admin")
-    current_mock_user = admin_user # Set current user to admin for this test block
 
-    # Create some requests as the initial employee (setup_employee_and_leave_type)
+    # The requests must be created as the employee: the leave balance seeded by
+    # ``setup_employee_and_leave_type`` belongs to that employee, and the API
+    # rejects a request from a user with no balance. The old version switched to
+    # the admin *before* posting, so both POSTs failed and the response had no
+    # ``id``.
     client.post("/leave/requests/", json={"leave_type_id": lt.id, "start_date": "2024-07-15", "end_date": "2024-07-15", "num_days": 1.0})
     lr_pending_resp = client.post("/leave/requests/", json={"leave_type_id": lt.id, "start_date": "2024-07-16", "end_date": "2024-07-16", "num_days": 1.0})
+    assert lr_pending_resp.status_code == status.HTTP_201_CREATED, lr_pending_resp.text
     lr_to_approve_id = lr_pending_resp.json()["id"]
+
+    admin_user = mock_user_factory("admin_ralr", "admin")
+    current_mock_user = admin_user # Set current user to admin for this test block
 
     # Admin approves one request to test status filter
     client.patch(f"/leave/requests/{lr_to_approve_id}/status", json={"status": "approved"})

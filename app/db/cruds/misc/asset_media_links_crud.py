@@ -3,7 +3,7 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Dict, Optional, Any
 
-from ...connection import get_db_connection
+from ...connection import get_raw_sqlite_connection
 from ..generic_crud import GenericCRUD
 
 # Configure logging
@@ -27,7 +27,7 @@ class AssetMediaLinksCRUD(GenericCRUD):
 
     def _execute_query(self, query: str, params: tuple = (), conn: Optional[sqlite3.Connection] = None, fetch_one: bool = False, commit: bool = False) -> Any:
         """Helper to execute queries, managing connection if not provided."""
-        db_conn = conn if conn else get_db_connection(self.db_path)
+        db_conn = conn if conn else get_raw_sqlite_connection()
         cursor = db_conn.cursor()
         try:
             cursor.execute(query, params)
@@ -255,7 +255,7 @@ class AssetMediaLinksCRUD(GenericCRUD):
             # For simplicity, we'll assume success if no error. A more robust check would be cursor.rowcount.
 
             # Re-evaluating: GenericCRUD delete is by PK. This needs custom execution.
-            db_conn = conn if conn else get_db_connection(self.db_path)
+            db_conn = conn if conn else get_raw_sqlite_connection()
             cursor = db_conn.cursor()
             cursor.execute(query, params)
             db_conn.commit()
@@ -287,7 +287,7 @@ class AssetMediaLinksCRUD(GenericCRUD):
         query = f"DELETE FROM {self.table_name} WHERE asset_id = ?"
         params = (asset_id,)
         try:
-            db_conn = conn if conn else get_db_connection(self.db_path)
+            db_conn = conn if conn else get_raw_sqlite_connection()
             cursor = db_conn.cursor()
             cursor.execute(query, params)
             db_conn.commit()
@@ -315,7 +315,7 @@ class AssetMediaLinksCRUD(GenericCRUD):
             bool: True if all updates were successful, False otherwise.
         """
         # This operation should be atomic (all or nothing).
-        db_conn = conn if conn else get_db_connection(self.db_path)
+        db_conn = conn if conn else get_raw_sqlite_connection()
         cursor = db_conn.cursor()
 
         try:

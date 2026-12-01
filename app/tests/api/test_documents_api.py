@@ -24,7 +24,10 @@ def override_get_db_session():
     finally:
         db.close()
 
-fastapi_app.dependency_overrides[get_db_session] = override_get_db_session
+# NOTE: the override is installed per-test-module (see ``db_session_module``)
+# and removed afterwards. Installing it at import time leaked it into every
+# later test module: they then authenticated against this file's database,
+# where the conftest administrator does not exist, and got 401.
 
 # --- Test User Credentials ---
 TEST_USERNAME = "testuser_docs_api"
@@ -36,6 +39,10 @@ client = TestClient(fastapi_app)
 # --- Fixtures ---
 @pytest.fixture(scope="module")
 def db_session_module():
+    # No ``get_db`` override: the application must use the same database the
+    # conftest seeds the administrator into, otherwise authentication answers
+    # 401. The routes under test mock their CRUD calls, so they need no local
+    # schema of their own.
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     db = TestingSessionLocal()
@@ -74,11 +81,25 @@ def db_session_module():
     finally:
         db.close()
         Base.metadata.drop_all(bind=engine)
+        fastapi_app.dependency_overrides.pop(get_db_session, None)
 
 @pytest.fixture(scope="module")
 def auth_headers(db_session_module):
-    """Fixture to get authentication headers for tests."""
-    response = client.post("/api/auth/token", data={"username": TEST_USERNAME, "password": TEST_PASSWORD})
+    """
+    A token for the administrator seeded by the session-scoped ``conftest``
+    fixture.
+
+    This used to log in as a user created in this module's own database, which
+    the application never queried (the auth dependency resolves users through
+    the global session manager), so the login answered 401.
+    """
+    response = client.post(
+        "/api/auth/token",
+        data={
+            "username": CONFIG["default_admin_username"],
+            "password": CONFIG["default_admin_password"],
+        },
+    )
     if response.status_code != 200:
         pytest.fail(f"Failed to authenticate test user to get token. Status: {response.status_code}, Detail: {response.text}")
     token = response.json()["access_token"]

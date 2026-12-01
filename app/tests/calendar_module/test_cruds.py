@@ -1,286 +1,228 @@
-import unittest
-import sqlite3
-import os
-from datetime import date, datetime, timedelta
+"""
+Tests for the calendar module CRUDs (company settings and user events).
 
-# Adjust import paths if your test runner requires it or if project structure is different
-# This assumes that 'calendar_module' and 'db' are discoverable Python packages.
-try:
-    from calendar_module.models import CompanyCalendarSettings, UserCalendarEvent
-    from calendar_module.cruds import CompanyCalendarSettingsCRUD, UserCalendarEventsCRUD
-    from db.init_schema import initialize_database # To set up the schema in memory
-    from db.connection import get_db_connection # To get a connection for setup/teardown
-except ImportError:
-    # This block allows running tests directly if paths are not set up,
-    # by temporarily adding the project root to sys.path.
-    import sys
-    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-    if project_root not in sys.path:
-        sys.path.insert(0, project_root)
-    from calendar_module.models import CompanyCalendarSettings, UserCalendarEvent
-    from calendar_module.cruds import CompanyCalendarSettingsCRUD, UserCalendarEventsCRUD
+The previous version of this file was written against a package layout that no
+longer exists::
+
+    from calendar_module.models import ...
     from db.init_schema import initialize_database
-    from db.connection import _get_db_connection_for_testing, _close_db_connection_for_testing
+    from db.connection import get_db_connection
+
+The modules live under ``app.calendar_module`` and ``app.db``, and
+``initialize_database()`` now requires an ``app_config`` argument. The file also
+seeded a ``Users`` table with ``password_hash``/``salt`` columns — the real
+table is ``users`` with ``hashed_password`` — and patched
+``db.connection.get_db_connection``, a function that takes no arguments.
+
+These tests run against a real, Alembic-migrated SQLite database and use the
+CRUDs with their real signatures (``conn=`` is a raw ``sqlite3`` connection).
+
+Run with:
+    API_SECRET_KEY=test .venv/bin/python -m pytest app/tests/calendar_module/test_cruds.py -q
+"""
+
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from app.calendar_module.cruds import (
+    CompanyCalendarSettingsCRUD,
+    UserCalendarEventsCRUD,
+)
+from app.calendar_module.models import CompanyCalendarSettings, UserCalendarEvent
+from app.tests.db.alembic_db import migrated_sqlite  # noqa: F401 - fixture
 
 
-# Use a global variable for the test database path for simplicity in this example
-# In a more complex setup, this might be configured via environment variables or a test config file.
-TEST_DB_PATH = ":memory:" # Use in-memory SQLite database for tests
+class _ConnWithUser:
+    """
+    A ``sqlite3.Connection`` that also carries the seeded ``user_id``.
 
-# Store the original get_db_connection and set it to a test-specific one
-original_get_db_connection = None
-original_db_path_config = None
+    ``sqlite3.Connection`` has no ``__dict__``, so an attribute cannot be set on
+    it directly; this thin proxy forwards everything to the real connection.
+    """
 
-def setUpModule():
-    """Called once before any tests in this module."""
-    global original_get_db_connection, original_db_path_config
+    def __init__(self, connection, user_id: str):
+        self._connection = connection
+        self.user_id = user_id
 
-    # 1. Override db.connection.DATABASE_PATH if possible, or the config used by get_db_connection
-    # This depends on how db.connection is implemented.
-    # For this example, let's assume db.connection might have a way to set its path,
-    # or we directly patch where it gets the DB_PATH from.
-    # A simple way for this example is to patch the config object if db.connection uses it.
-    # If db.connection.DATABASE_PATH is a direct global, we might need to mock it.
-
-    # Assuming db.connection has a setup like:
-    # import config as app_config
-    # DATABASE_PATH = app_config.DATABASE_PATH
-    # We would need to patch app_config.DATABASE_PATH
-
-    # For this test, we'll directly use a test-specific connection function.
-    # This avoids complex patching of the global config.
-
-    if 'db.connection' in sys.modules:
-        import db.connection
-        original_get_db_connection = db.connection.get_db_connection
-        db.connection.get_db_connection = _get_db_connection_for_testing_with_path(TEST_DB_PATH)
-
-        # If db.init_schema also uses a global config for DB_PATH, that needs to be handled too.
-        # For initialize_database() to use the in-memory DB:
-        # It uses 'import config' then 'config.DATABASE_PATH'.
-        # We need to make sure 'config.DATABASE_PATH' points to TEST_DB_PATH when initialize_database() is called.
-        if 'config' in sys.modules:
-            import config as app_config
-            original_db_path_config = app_config.DATABASE_PATH
-            app_config.DATABASE_PATH = TEST_DB_PATH
+    def __getattr__(self, name):
+        return getattr(self._connection, name)
 
 
-    # 2. Initialize the schema on the in-memory database
-    initialize_database() # This should now use TEST_DB_PATH due to the config patch
+@pytest.fixture()
+def conn(migrated_sqlite):
+    """A migrated database with one user, in autocommit mode."""
+    connection = migrated_sqlite
+    connection.isolation_level = None
 
-    # Seed a dummy user for FK constraints if Users table is involved and not managed by GenericCRUD
-    conn = _get_db_connection_for_testing_with_path(TEST_DB_PATH)() # Get a direct connection
-    cursor = conn.cursor()
-    try:
-        # Ensure Users table exists (it should after initialize_database)
-        cursor.execute("SELECT 1 FROM Users WHERE user_id = 'test_user_for_calendar'")
-        if cursor.fetchone() is None:
-            # Minimal user data for FK satisfaction
-            cursor.execute("""
-                INSERT INTO Users (user_id, username, password_hash, salt, email, role)
-                VALUES (?, ?, ?, ?, ?, ?)
-            """, ('test_user_for_calendar', 'testcalendaruser', 'hash', 'salt', 'calendar@test.com', 'user'))
-            conn.commit()
-    except sqlite3.Error as e:
-        print(f"Warning: Could not seed dummy user for calendar tests: {e}")
-    finally:
-        if conn:
-            conn.close()
+    user_id = str(uuid.uuid4())
+    now = datetime.now(timezone.utc).isoformat()
+    connection.execute(
+        "INSERT INTO users (user_id, username, email, hashed_password, full_name, "
+        "is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+        (user_id, f"cal_{user_id[:6]}", f"{user_id[:6]}@test.com", "x", "Calendar Test", now, now),
+    )
+    connection.commit()
+    return _ConnWithUser(connection, user_id)
 
 
-def tearDownModule():
-    """Called once after all tests in this module."""
-    global original_get_db_connection, original_db_path_config
-    if 'db.connection' in sys.modules and original_get_db_connection:
-        import db.connection
-        db.connection.get_db_connection = original_get_db_connection
+# --------------------------------------------------------------------------- #
+# Company calendar settings
+# --------------------------------------------------------------------------- #
+def test_save_new_settings(conn):
+    crud = CompanyCalendarSettingsCRUD()
+    settings = CompanyCalendarSettings(
+        user_id=conn.user_id, business_type="B2B", activity_category="Tech",
+        country_iso="FR", region="IDF",
+    )
 
-    if 'config' in sys.modules and original_db_path_config:
-        import config as app_config
-        app_config.DATABASE_PATH = original_db_path_config
-
-    # If using a file-based test DB, os.remove(TEST_DB_PATH) would go here.
-    # For :memory:, it's cleared when the last connection closes.
-    # Explicitly close any test-specific connections if managed globally by _get_db_connection_for_testing
-    _close_db_connection_for_testing()
-
-
-def _get_db_connection_for_testing_with_path(db_path):
-    """Returns a function that provides a connection to the specified DB path."""
-    # This is a simplified connection manager for tests.
-    # A more robust solution might use a session/connection pool for tests.
-    _test_conn = None
-    def get_conn():
-        nonlocal _test_conn
-        if _test_conn is None or _is_connection_closed(_test_conn): # Ensure connection is open
-            _test_conn = sqlite3.connect(db_path)
-            _test_conn.row_factory = sqlite3.Row
-        return _test_conn
-    return get_conn
-
-def _is_connection_closed(conn):
-    try:
-        # Attempt a simplepragma to check if connection is live
-        conn.execute("PRAGMA user_version")
-        return False
-    except (sqlite3.ProgrammingError, sqlite3.OperationalError): # ProgrammingError if closed, OperationalError if already busy/closed
-        return True
+    saved = crud.save_settings(settings, conn=conn)
+    assert saved is not None
+    assert saved.user_id == conn.user_id
+    assert saved.country_iso == "FR"
+    assert saved.region == "IDF"
 
 
-class TestCompanyCalendarSettingsCRUD(unittest.TestCase):
-    def setUp(self):
-        """Called before each test method."""
-        self.crud = CompanyCalendarSettingsCRUD()
-        self.user_id = "test_user_for_calendar" # Ensure this user exists or is created in setUpModule/test
-        self.conn = _get_db_connection_for_testing_with_path(TEST_DB_PATH)() # Get a fresh connection for each test
+def test_get_settings_by_user_id(conn):
+    crud = CompanyCalendarSettingsCRUD()
+    crud.save_settings(
+        CompanyCalendarSettings(
+            user_id=conn.user_id, business_type="B2C",
+            activity_category="Retail", country_iso="US", region="CA",
+        ),
+        conn=conn,
+    )
 
-        # Clean up table before each test to ensure isolation
-        try:
-            with self.conn: # Use 'with' for auto-commit/rollback on this cleanup
-                 self.conn.execute(f"DELETE FROM {self.crud.table_name}")
-        except sqlite3.Error as e:
-            # Table might not exist if schema init failed for some reason, or first run
-            print(f"Pre-test cleanup warning for {self.crud.table_name}: {e}")
+    retrieved = crud.get_settings_by_user_id(conn.user_id, conn=conn)
+    assert retrieved is not None
+    assert retrieved.country_iso == "US"
+    assert retrieved.business_type == "B2C"
 
 
-    def tearDown(self):
-        """Called after each test method."""
-        # Connection is managed by _get_db_connection_for_testing_with_path,
-        # and closed in tearDownModule. If each test needs its own separate :memory: DB,
-        # then TEST_DB_PATH would need to be unique per test or connection handling adjusted.
-        # For a shared :memory: DB for the module, cleaning tables is key.
-        pass
+def test_get_settings_for_unknown_user_returns_none(conn):
+    crud = CompanyCalendarSettingsCRUD()
+    assert crud.get_settings_by_user_id(str(uuid.uuid4()), conn=conn) is None
 
-    def test_01_save_new_settings(self):
-        settings_data = CompanyCalendarSettings(
-            user_id=self.user_id,
-            business_type="B2B",
-            activity_category="Tech",
-            country_iso="FR",
-            region="IDF"
+
+def test_update_existing_settings(conn):
+    crud = CompanyCalendarSettingsCRUD()
+    crud.save_settings(
+        CompanyCalendarSettings(
+            user_id=conn.user_id, business_type="B2B",
+            activity_category="Software", country_iso="DE",
+        ),
+        conn=conn,
+    )
+
+    updated = crud.save_settings(
+        CompanyCalendarSettings(
+            user_id=conn.user_id, business_type="Both",
+            activity_category="Consulting", country_iso="DE", region="BY",
+        ),
+        conn=conn,
+    )
+    assert updated is not None
+    assert updated.business_type == "Both"
+    assert updated.region == "BY"
+
+    refetched = crud.get_settings_by_user_id(conn.user_id, conn=conn)
+    assert refetched.business_type == "Both"
+    # Saving twice must update the existing row, not create a second one.
+    rows = conn.execute(
+        "SELECT COUNT(*) FROM company_calendar_settings WHERE user_id = ?",
+        (conn.user_id,),
+    ).fetchone()[0]
+    assert rows == 1
+
+
+# --------------------------------------------------------------------------- #
+# User calendar events
+# --------------------------------------------------------------------------- #
+def test_add_event(conn):
+    crud = UserCalendarEventsCRUD()
+    event = UserCalendarEvent(
+        user_id=conn.user_id, event_date=date(2024, 1, 15),
+        event_type="WorkDay", description="Team Meeting",
+    )
+
+    added = crud.add_event(event, conn=conn)
+    assert added is not None
+    assert added.id is not None
+    assert added.description == "Team Meeting"
+    assert added.event_date == date(2024, 1, 15)
+
+
+def test_get_events_by_user_id(conn):
+    crud = UserCalendarEventsCRUD()
+    crud.add_event(
+        UserCalendarEvent(user_id=conn.user_id, event_date=date(2024, 2, 10),
+                          event_type="RemoteWork", description="Project X"),
+        conn=conn,
+    )
+    crud.add_event(
+        UserCalendarEvent(user_id=conn.user_id, event_date=date(2024, 2, 12),
+                          event_type="Holiday", description="Public Holiday"),
+        conn=conn,
+    )
+
+    events = crud.get_events_by_user_id(conn.user_id, conn=conn)
+    assert len(events) == 2
+
+
+def test_get_events_by_user_id_with_date_range(conn):
+    crud = UserCalendarEventsCRUD()
+    today = date.today()
+    for offset, description in [(0, "Event 1"), (2, "Event 2"), (5, "Event 3")]:
+        crud.add_event(
+            UserCalendarEvent(user_id=conn.user_id, event_date=today + timedelta(days=offset),
+                              event_type="WorkDay", description=description),
+            conn=conn,
         )
-        saved_settings = self.crud.save_settings(settings_data, conn=self.conn)
-        self.assertIsNotNone(saved_settings)
-        self.assertEqual(saved_settings.user_id, self.user_id)
-        self.assertEqual(saved_settings.country_iso, "FR")
 
-    def test_02_get_settings_by_user_id(self):
-        # First, save some settings
-        settings_data = CompanyCalendarSettings(user_id=self.user_id, business_type="B2C", activity_category="Retail", country_iso="US", region="CA")
-        self.crud.save_settings(settings_data, conn=self.conn)
+    in_range = crud.get_events_by_user_id(
+        conn.user_id, start_date=today, end_date=today + timedelta(days=3), conn=conn
+    )
+    assert len(in_range) == 2
+    assert {e.description for e in in_range} == {"Event 1", "Event 2"}
 
-        retrieved_settings = self.crud.get_settings_by_user_id(self.user_id, conn=self.conn)
-        self.assertIsNotNone(retrieved_settings)
-        self.assertEqual(retrieved_settings.country_iso, "US")
-
-    def test_03_update_existing_settings(self):
-        # Initial save
-        initial_settings = CompanyCalendarSettings(user_id=self.user_id, business_type="B2B", activity_category="Software", country_iso="DE")
-        self.crud.save_settings(initial_settings, conn=self.conn)
-
-        # Update
-        updated_data = CompanyCalendarSettings(user_id=self.user_id, business_type="Both", activity_category="Consulting", country_iso="DE", region="BY")
-        updated_settings = self.crud.save_settings(updated_data, conn=self.conn)
-
-        self.assertIsNotNone(updated_settings)
-        self.assertEqual(updated_settings.business_type, "Both")
-        self.assertEqual(updated_settings.region, "BY")
-
-        # Verify by getting again
-        refetched_settings = self.crud.get_settings_by_user_id(self.user_id, conn=self.conn)
-        self.assertEqual(refetched_settings.business_type, "Both")
+    only_middle = crud.get_events_by_user_id(
+        conn.user_id, start_date=today + timedelta(days=1),
+        end_date=today + timedelta(days=3), conn=conn,
+    )
+    assert len(only_middle) == 1
+    assert only_middle[0].description == "Event 2"
 
 
-class TestUserCalendarEventsCRUD(unittest.TestCase):
-    def setUp(self):
-        self.crud = UserCalendarEventsCRUD()
-        self.user_id = "test_user_for_calendar"
-        self.conn = _get_db_connection_for_testing_with_path(TEST_DB_PATH)()
-        # Clean up table
-        try:
-            with self.conn:
-                self.conn.execute(f"DELETE FROM {self.crud.table_name}")
-        except sqlite3.Error as e:
-             print(f"Pre-test cleanup warning for {self.crud.table_name}: {e}")
+def test_update_event(conn):
+    crud = UserCalendarEventsCRUD()
+    added = crud.add_event(
+        UserCalendarEvent(user_id=conn.user_id, event_date=date(2024, 3, 5),
+                          event_type="WorkDay", description="Initial Description"),
+        conn=conn,
+    )
+    assert added is not None and added.id is not None
+
+    updated = crud.update_event(
+        added.id, {"description": "Updated Description", "event_type": "RemoteWork"}, conn=conn
+    )
+    assert updated is not None
+    assert updated.description == "Updated Description"
+    assert updated.event_type == "RemoteWork"
+
+    refetched = crud.get_event_by_id(added.id, conn=conn)
+    assert refetched is not None
+    assert refetched.description == "Updated Description"
 
 
-    def test_01_add_event(self):
-        event_data = UserCalendarEvent(
-            user_id=self.user_id,
-            event_date=date(2024, 1, 15),
-            event_type="WorkDay",
-            description="Team Meeting"
-        )
-        added_event = self.crud.add_event(event_data, conn=self.conn)
-        self.assertIsNotNone(added_event)
-        self.assertIsNotNone(added_event.id)
-        self.assertEqual(added_event.description, "Team Meeting")
+def test_delete_event(conn):
+    crud = UserCalendarEventsCRUD()
+    added = crud.add_event(
+        UserCalendarEvent(user_id=conn.user_id, event_date=date(2024, 4, 1),
+                          event_type="OtherPersonal", description="To Be Deleted"),
+        conn=conn,
+    )
+    assert added is not None and added.id is not None
 
-    def test_02_get_events_by_user_id(self):
-        # Add a couple of events
-        event1_data = UserCalendarEvent(user_id=self.user_id, event_date=date(2024, 2, 10), event_type="RemoteWork", description="Project X")
-        event2_data = UserCalendarEvent(user_id=self.user_id, event_date=date(2024, 2, 12), event_type="Holiday", description="Public Holiday")
-        self.crud.add_event(event1_data, conn=self.conn)
-        self.crud.add_event(event2_data, conn=self.conn)
-
-        events = self.crud.get_events_by_user_id(self.user_id, conn=self.conn)
-        self.assertEqual(len(events), 2)
-
-    def test_03_get_events_by_user_id_with_date_range(self):
-        today = date.today()
-        event1 = UserCalendarEvent(user_id=self.user_id, event_date=today, event_type="WorkDay", description="Event 1")
-        event2 = UserCalendarEvent(user_id=self.user_id, event_date=today + timedelta(days=2), event_type="RemoteWork", description="Event 2")
-        event3 = UserCalendarEvent(user_id=self.user_id, event_date=today + timedelta(days=5), event_type="OtherPersonal", description="Event 3")
-        self.crud.add_event(event1, conn=self.conn)
-        self.crud.add_event(event2, conn=self.conn)
-        self.crud.add_event(event3, conn=self.conn)
-
-        # Test range including first two
-        events_in_range = self.crud.get_events_by_user_id(self.user_id, start_date=today, end_date=today + timedelta(days=3), conn=self.conn)
-        self.assertEqual(len(events_in_range), 2)
-        self.assertTrue(any(e.description == "Event 1" for e in events_in_range))
-        self.assertTrue(any(e.description == "Event 2" for e in events_in_range))
-
-        # Test range including only middle one
-        events_only_middle = self.crud.get_events_by_user_id(self.user_id, start_date=today + timedelta(days=1), end_date=today + timedelta(days=3), conn=self.conn)
-        self.assertEqual(len(events_only_middle), 1)
-        self.assertEqual(events_only_middle[0].description, "Event 2")
-
-
-    def test_04_update_event(self):
-        event_data = UserCalendarEvent(user_id=self.user_id, event_date=date(2024, 3, 5), event_type="WorkDay", description="Initial Description")
-        added_event = self.crud.add_event(event_data, conn=self.conn)
-        self.assertIsNotNone(added_event)
-        self.assertIsNotNone(added_event.id)
-
-        update_payload = {"description": "Updated Description", "event_type": "RemoteWork"}
-        updated_event = self.crud.update_event(added_event.id, update_payload, conn=self.conn)
-
-        self.assertIsNotNone(updated_event)
-        self.assertEqual(updated_event.description, "Updated Description")
-        self.assertEqual(updated_event.event_type, "RemoteWork")
-
-        # Verify by getting again
-        refetched_event = self.crud.get_by_id(added_event.id, conn=self.conn) # Assuming GenericCRUD's get_by_id
-        self.assertIsNotNone(refetched_event) # get_by_id returns a dict from GenericCRUD
-        self.assertEqual(refetched_event['description'], "Updated Description")
-
-
-    def test_05_delete_event(self):
-        event_data = UserCalendarEvent(user_id=self.user_id, event_date=date(2024, 4, 1), event_type="OtherPersonal", description="To Be Deleted")
-        added_event = self.crud.add_event(event_data, conn=self.conn)
-        self.assertIsNotNone(added_event)
-        self.assertIsNotNone(added_event.id)
-
-        delete_success = self.crud.delete_event(added_event.id, conn=self.conn)
-        self.assertTrue(delete_success)
-
-        # Verify it's gone
-        deleted_event_check = self.crud.get_by_id(added_event.id, conn=self.conn)
-        self.assertIsNone(deleted_event_check)
-
-
-if __name__ == '__main__':
-    # This allows running the tests directly from this file
-    # Ensure that setUpModule and tearDownModule are correctly managing the DB context for this.
-    unittest.main()
+    assert crud.delete_event(added.id, conn=conn)
+    assert crud.get_event_by_id(added.id, conn=conn) is None

@@ -10,6 +10,11 @@ class ClientTransporters(Base):
     transporter_id = Column(Text, ForeignKey('transporters.transporter_id'), nullable=False)
 
     assigned_at = Column(DateTime)
+    # Written and read by client_transporters_crud; added by migration
+    # d7a2b9e4f6c3 because the table never declared them.
+    transport_details = Column(Text)
+    cost_estimate = Column(Float)
+    email_status = Column(String(32), nullable=False, server_default="Pending")
 
 
     def __repr__(self):

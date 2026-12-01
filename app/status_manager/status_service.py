@@ -2,20 +2,18 @@ import logging
 from typing import List, Optional
 from sqlalchemy.orm import Session
 
-# Attempt to import CRUD functions from the existing db module
+# The CRUD is imported as a *module* and every call goes through it, so tests
+# can patch ``status_service.status_settings_crud``. The previous version bound
+# the individual functions at import time, which made that patch target
+# non-existent and every test in test_status_service.py fail with
+# "does not have the attribute 'status_settings_crud'".
 try:
-    from app.db.cruds.misc.status_settings_crud import (
-        get_status_setting_by_id, get_all_status_settings, add_status_setting,
-        update_status_setting, is_status_in_use, delete_status_setting
-    )
+    from app.db.cruds.misc import status_settings_crud
     # We also need to check usage in Clients and Commandes
     from app.db.cruds.clients import clients_crud
     from app.db.cruds.invoices import commandes_crud
 except ImportError as e:
     logging.error(f"StatusManager Service: Could not import DB CRUD modules: {e}. Ensure PYTHONPATH is set correctly.")
-    # To allow the rest of the file to be parsed, provide dummy fallbacks if needed,
-    # or let it fail if these are critical at import time.
-    # For now, we'll assume they will be available at runtime in the main application.
     status_settings_crud = None
     clients_crud = None
     commandes_crud = None
@@ -39,11 +37,11 @@ def get_status_by_id(status_id: int) -> Optional[Status]:
     """
     Retrieves a specific status by its ID.
     """
-    if not get_status_setting_by_id:
+    if not status_settings_crud or not status_settings_crud.get_status_setting_by_id:
         logger.error("status_settings_crud module not available.")
         return None
     try:
-        db_row = get_status_setting_by_id(status_id)
+        db_row = status_settings_crud.get_status_setting_by_id(status_id)
         return _map_db_row_to_status_object(db_row)
     except Exception as e:
         logger.error(f"Error in get_status_by_id for ID {status_id}: {e}", exc_info=True)
@@ -54,14 +52,14 @@ def get_statuses_by_type(status_type: StatusType, type_filter_string: Optional[s
     Retrieves all statuses of a specific type.
     Can accept StatusType enum or a string for type_filter_string for flexibility.
     """
-    if not get_all_status_settings:
+    if not status_settings_crud or not status_settings_crud.get_all_status_settings:
         logger.error("status_settings_crud module not available.")
         return []
 
     type_val_to_filter = type_filter_string if type_filter_string else status_type.value
 
     try:
-        db_rows = get_all_status_settings(type_filter=type_val_to_filter, conn=db)
+        db_rows = status_settings_crud.get_all_status_settings(type_filter=type_val_to_filter, conn=db)
         statuses = [_map_db_row_to_status_object(row) for row in db_rows if row]
         return [s for s in statuses if s] # Filter out None objects from mapping errors
     except Exception as e:
@@ -72,11 +70,11 @@ def get_all_statuses() -> List[Status]:
     """
     Retrieves all statuses defined in the system.
     """
-    if not get_all_status_settings:
+    if not status_settings_crud or not status_settings_crud.get_all_status_settings:
         logger.error("status_settings_crud module not available.")
         return []
     try:
-        db_rows = get_all_status_settings()
+        db_rows = status_settings_crud.get_all_status_settings()
         statuses = [_map_db_row_to_status_object(row) for row in db_rows if row]
         return [s for s in statuses if s] # Filter out None objects
     except Exception as e:
@@ -101,7 +99,7 @@ def add_status(
     For now, this implementation assumes add_status_setting can take them.
     If not, this is a point of future adjustment.
     """
-    if not add_status_setting:
+    if not status_settings_crud or not status_settings_crud.add_status_setting:
         logger.error("status_settings_crud module not available.")
         return None
 
@@ -120,7 +118,7 @@ def add_status(
         # It does NOT currently accept is_archival or icon_name.
         # We will call it with the known parameters first.
 
-        new_status_id = add_status_setting(
+        new_status_id = status_settings_crud.add_status_setting(
             status_name=name,
             status_type=type.value,
             color_hex=color_hex,
@@ -169,7 +167,7 @@ def update_status(
     Updates an existing status.
     Fields that are None will not be updated.
     """
-    if not update_status_setting:
+    if not status_settings_crud or not status_settings_crud.update_status_setting:
         logger.error("status_settings_crud module not available.")
         return False
 
@@ -194,7 +192,7 @@ def update_status(
     # We need to ensure is_archival and icon_name are also handled, likely by modifying the CRUD.
 
     try:
-        success = update_status_setting(
+        success = status_settings_crud.update_status_setting(
             status_id=status_id,
             status_name=updated_name,
             status_type=updated_type_str,
@@ -220,13 +218,16 @@ def is_status_in_use(status_id: int) -> bool:
     """
     Checks if a status is currently in use by Clients or Commandes.
     """
-    if not is_status_in_use or not clients_crud or not commandes_crud:
+    # This used to read ``if not is_status_in_use`` — the function testing
+    # itself, always truthy — so the guard never fired and the real CRUD was
+    # never checked for availability.
+    if not status_settings_crud or not status_settings_crud.is_status_in_use or not clients_crud or not commandes_crud:
         logger.error("Required CRUD modules not available for is_status_in_use.")
         return True # Safer to assume in use if checks cannot be performed
 
     try:
         # Check in Clients (this function already exists in status_settings_crud)
-        if is_status_in_use(status_id): # Checks Clients table
+        if status_settings_crud.is_status_in_use(status_id): # Checks Clients table
             logger.info(f"Status ID {status_id} is in use by Clients.")
             return True
 
@@ -273,11 +274,11 @@ def delete_status(status_id: int) -> bool:
     """
     Deletes a status if it's not currently in use.
     """
-    if not delete_status_setting:
+    if not status_settings_crud or not status_settings_crud.delete_status_setting:
         logger.error("status_settings_crud module not available.")
         return False
 
-    if is_status_in_use(status_id):
+    if status_settings_crud.is_status_in_use(status_id):
         logger.warning(f"Attempted to delete status ID {status_id}, but it is currently in use.")
         # Optionally, raise an error or return a specific response code/message
         # For now, just returning False as the operation was not successful.
@@ -285,7 +286,7 @@ def delete_status(status_id: int) -> bool:
         return False
 
     try:
-        return delete_status_setting(status_id)
+        return status_settings_crud.delete_status_setting(status_id)
     except Exception as e:
         logger.error(f"Error in delete_status for ID {status_id}: {e}", exc_info=True)
         return False
@@ -327,8 +328,12 @@ def get_default_status_for_client_creation() -> Optional[Status]:
     return get_default_status_for_type(StatusType.CLIENT)
 
 
-def get_default_status_for_commande_creation(db: Session) -> Optional[Status]:
-    """Gets the default status for new commandes (e.g., 'Brouillon')."""
+def get_default_status_for_commande_creation(db: Session = None) -> Optional[Status]:
+    """Gets the default status for new commandes (e.g., 'Brouillon').
+
+    ``db`` is optional for the same reason as ``get_archived_status_for_client``:
+    the ``__main__`` smoke block below calls it without a session.
+    """
     return get_default_status_for_type(StatusType.COMMANDE, preferred_name="Brouillon", db=db)
 
 def get_archived_status_for_client(db: Session = None) -> Optional[Status]:
